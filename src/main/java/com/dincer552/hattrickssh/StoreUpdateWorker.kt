@@ -17,21 +17,53 @@ import org.json.JSONObject
 class StoreUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        val startedAt = System.currentTimeMillis()
+        StoreUpdateTrace.record(applicationContext, "background_worker", "started",
+            "Background update worker started", extra = mapOf("runAttemptCount" to runAttemptCount,
+                "workerId" to id.toString(), "tags" to tags.joinToString(",")))
         return try {
             val manager = applicationContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val prefs = applicationContext.getSharedPreferences(StoreUpdateNotifications.PREFS, Context.MODE_PRIVATE)
             val pending = JSONObject(prefs.getString(StoreUpdateNotifications.PENDING, "{}") ?: "{}")
             val apps = StoreCatalogManager.loadCatalog(applicationContext)
+            StoreUpdateTrace.record(applicationContext, "background_worker", "catalog_loaded",
+                "Background catalog loaded", extra = mapOf("appCount" to apps.size,
+                    "httpCode" to StoreCatalogManager.lastHttpCode,
+                    "usedCache" to StoreCatalogManager.usedCache))
             
             var hasWork = false
             apps.forEach { app ->
-                val release = app.release ?: return@forEach
-                val installed = installedVersion(app.packageName) ?: return@forEach
-                if (installed >= release.versionCode.toLong()) return@forEach
+                val release = app.release
+                if (release == null) {
+                    StoreUpdateTrace.record(applicationContext, "background_worker", "skip_no_release",
+                        "App has no release entry", extra = mapOf("appId" to app.id))
+                    return@forEach
+                }
+                val installed = installedVersion(app.packageName)
+                if (installed == null) {
+                    StoreUpdateTrace.record(applicationContext, "background_worker", "skip_not_installed",
+                        "App is not currently installed; background checker skips it",
+                        extra = mapOf("appId" to app.id, "packageName" to app.packageName))
+                    return@forEach
+                }
+                if (installed >= release.versionCode.toLong()) {
+                    StoreUpdateTrace.record(applicationContext, "background_worker", "skip_up_to_date",
+                        "Installed version is already current", extra = mapOf(
+                            "appId" to app.id, "installedVersionCode" to installed,
+                            "releaseVersionCode" to release.versionCode))
+                    return@forEach
+                }
                 val key = "${app.id}:${release.versionCode}"
-                if (pending.has(key)) return@forEach
-                
-                if (StoreUpdateNotifications.isReady(applicationContext, app.id)) return@forEach
+                if (pending.has(key)) {
+                    StoreUpdateTrace.record(applicationContext, "background_worker", "skip_pending",
+                        "Background download already pending", extra = mapOf("appId" to app.id, "key" to key))
+                    return@forEach
+                }
+                if (StoreUpdateNotifications.isReady(applicationContext, app.id)) {
+                    StoreUpdateTrace.record(applicationContext, "background_worker", "skip_ready",
+                        "A prepared APK already exists", extra = mapOf("appId" to app.id))
+                    return@forEach
+                }
                 
                 val request = DownloadManager.Request(Uri.parse(release.downloadUrl))
                     .setTitle("${app.name} güncellemesi")
@@ -45,6 +77,10 @@ class StoreUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
                     .setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI or DownloadManager.Request.NETWORK_MOBILE)
                 
                 val id = manager.enqueue(request)
+                StoreUpdateTrace.record(applicationContext, "background_worker", "download_enqueued",
+                    "Background DownloadManager request created", extra = mapOf(
+                        "downloadId" to id, "appId" to app.id, "packageName" to app.packageName,
+                        "versionCode" to release.versionCode, "destinationName" to "${app.id}-${release.versionCode}.apk"))
                 pending.put(key, JSONObject()
                     .put("downloadId", id)
                     .put("appId", app.id)
@@ -59,8 +95,15 @@ class StoreUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
             
             prefs.edit().putString(StoreUpdateNotifications.PENDING, pending.toString()).apply()
             cleanupOldPending(prefs, pending)
+            StoreUpdateTrace.record(applicationContext, "background_worker", "completed",
+                "Background update check completed", extra = mapOf(
+                    "hasWork" to hasWork, "pendingCount" to pending.length(),
+                    "durationMs" to (System.currentTimeMillis() - startedAt)))
             Result.success()
         } catch (e: Exception) {
+            StoreUpdateTrace.exception(applicationContext, "background_worker_exception", e,
+                mapOf("durationMs" to (System.currentTimeMillis() - startedAt),
+                    "runAttemptCount" to runAttemptCount))
             Result.retry()
         }
     }
