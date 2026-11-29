@@ -35,7 +35,7 @@ APP_PACKAGES = {
 }
 
 _SECRET_PATTERNS = [
-    re.compile(r"(?i)(authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token|token|password|passwd|api[_-]?key|client[_-]?secret|signature|secret)(\s*[=:]\s*)["']?([^\s,;}"']+)"),
+    re.compile(r"(?i)(authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token|token|password|passwd|api[_-]?key|client[_-]?secret|signature|secret)(\s*[=:]\s*)[\x22\x27]?([^\s,;}\x22\x27]+)"),
     re.compile(r"(?i)([?&](?:token|access_token|refresh_token|signature|sig|api_key|key)=)[^&#\s]+"),
     re.compile(r"(?i)Bearer\s+[A-Za-z0-9._~+/=-]+"),
 ]
