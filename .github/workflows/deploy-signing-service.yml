@@ -31,7 +31,7 @@ jobs:
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/resolver-test-venv"
           "$RUNNER_TEMP/resolver-test-venv/bin/python" -m pip install --disable-pip-version-check -r signing-service/requirements.txt
-          "$RUNNER_TEMP/resolver-test-venv/bin/python" -m py_compile signing-service/main.py signing-service/instagram_stream.py
+          "$RUNNER_TEMP/resolver-test-venv/bin/python" -m py_compile signing-service/main.py signing-service/instagram_stream.py signing-service/diagnostics.py
           "$RUNNER_TEMP/resolver-test-venv/bin/python" -m unittest discover -s signing-service -p 'test_*.py' -v
 
       - name: Validate deployment credentials
@@ -86,7 +86,10 @@ jobs:
             sudo systemctl restart apk-signing
             sleep 3
             curl --fail --silent --show-error http://127.0.0.1:8787/health
+            echo
+            curl --fail --silent --show-error http://127.0.0.1:8787/v1/diagnostics/health
           '
+
 
       - name: Verify public Reel resolver and HTTP byte-range seeking
         shell: bash
@@ -107,6 +110,7 @@ jobs:
           }
           trap on_error ERR
           BASE="https://signer.dinceryuksek.com"
+          curl --fail --silent --show-error --max-time 10 "$BASE/v1/diagnostics/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") and d.get("service") == "central-mobile-diagnostics"; print("Central mobile diagnostics API: OK")'
           HTTP_RESULT="$(curl --silent --show-error --max-time 90 -w '\nHTTP_STATUS:%{http_code}' \
             -H "Content-Type: application/json" \
             -X POST "$BASE/v1/instagram/resolve" \
