@@ -444,10 +444,23 @@ private fun StoreScreen(
     }
 
     fun startNextQueuedDownload() {
-        if (downloadId != null || downloadingApp != null || apps.isEmpty()) return
+        if (downloadId != null || downloadingApp != null || apps.isEmpty()) {
+            if (updateQueueIds.isNotEmpty()) StoreUpdateTrace.record(context, "download_queue", "start_blocked",
+                "A download is already active or catalog is not ready", extra = mapOf(
+                    "activeDownloadId" to downloadId, "activeDownloadAppId" to activeDownloadAppId,
+                    "downloadingAppId" to downloadingApp?.id, "catalogCount" to apps.size,
+                    "queuedAppIds" to updateQueueIds.joinToString(",")
+                ))
+            return
+        }
         val nextId = updateQueueIds.firstOrNull() ?: return
         val app = apps.firstOrNull { it.id == nextId }
+        StoreUpdateTrace.record(context, "download_queue", "next_item_selected", "Selected next FIFO download item",
+            extra = mapOf("appId" to nextId, "queueCount" to updateQueueIds.size,
+                "catalogEntryFound" to (app != null), "releaseAvailable" to (app?.release != null)))
         if (app == null || app.release == null) {
+            StoreUpdateTrace.record(context, "download_queue", "item_skipped", "Catalog entry or release is missing",
+                extra = mapOf("appId" to nextId))
             updateQueueIds = updateQueueIds.drop(1)
             writeManualQueueIds(context, updateQueueIds)
             startNextQueuedDownload()
@@ -455,10 +468,13 @@ private fun StoreScreen(
             return
         }
         if (StoreUpdateNotifications.hasReadyVersion(context, app.id, app.versionCode.toLong())) {
+            StoreUpdateTrace.record(context, "download_queue", "already_ready", "A validated APK is already ready; no second download queued",
+                extra = mapOf("appId" to app.id, "versionCode" to app.versionCode))
             readyOrder = (readyOrder + app.id).distinct()
             updateQueueIds = updateQueueIds.drop(1)
             writeManualQueueIds(context, updateQueueIds)
             startNextQueuedDownload()
+            launchNextQueuedInstallIfForeground()
             return
         }
         updateQueueIds = updateQueueIds.drop(1)
@@ -474,28 +490,62 @@ private fun StoreScreen(
             versionCode = app.versionCode.toLong(),
             reason = "user_queue"
         )
-        val request = DownloadManager.Request(Uri.parse(app.downloadUrl))
-            .setTitle("${app.name} güncelleniyor")
-            .setDescription("${app.versionName} • Sıradaki uygulama")
-            .setMimeType("application/vnd.android.package-archive")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(false)
-            .setDestinationInExternalFilesDir(
-                context,
-                android.os.Environment.DIRECTORY_DOWNLOADS,
-                "${app.id}-${app.versionCode}.apk"
+        val destinationFile = try {
+            storeDownloadFile(context, app.id, app.versionCode.toLong())
+        } catch (error: Exception) {
+            StoreUpdateTrace.exception(context, "download_destination_error", error,
+                mapOf("appId" to app.id, "versionCode" to app.versionCode))
+            installError = error.message ?: "İndirme hedef klasörü hazırlanamadı."
+            downloadingApp = null
+            activeDownloadAppId = null
+            StoreUpdateTrace.endSession(context, "error", "download destination unavailable")
+            startNextQueuedDownload()
+            return
+        }
+        StoreUpdateTrace.record(context, "download", "start", "DownloadManager request is being created",
+            extra = mapOf("appId" to app.id, "packageName" to app.packageName,
+                "versionName" to app.versionName, "versionCode" to app.versionCode,
+                "urlHost" to Uri.parse(app.downloadUrl).host,
+                "destinationName" to destinationFile.name,
+                "destinationParentAvailable" to (destinationFile.parentFile?.exists() == true),
+                "queueRemaining" to updateQueueIds.size))
+        try {
+            val request = DownloadManager.Request(Uri.parse(app.downloadUrl))
+                .setTitle("${app.name} güncelleniyor")
+                .setDescription("${app.versionName} • Sıradaki uygulama")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(false)
+                .setDestinationInExternalFilesDir(
+                    context,
+                    android.os.Environment.DIRECTORY_DOWNLOADS,
+                    "${app.id}-${app.versionCode}.apk"
+                )
+            val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val enqueued = manager.enqueue(request)
+            downloadId = enqueued
+            manualQueuePrefs.edit()
+                .putLong(MANUAL_ACTIVE_DOWNLOAD_ID, enqueued)
+                .putString(MANUAL_ACTIVE_APP_ID, app.id)
+                .apply()
+            StoreUpdateTrace.event(
+                context, "download", "enqueued", "DownloadManager accepted request",
+                code = enqueued.toInt(),
+                extra = mapOf("downloadId" to enqueued, "appId" to app.id,
+                    "destinationName" to destinationFile.name)
             )
-        val enqueued = (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
-        downloadId = enqueued
-        manualQueuePrefs.edit()
-            .putLong(MANUAL_ACTIVE_DOWNLOAD_ID, enqueued)
-            .putString(MANUAL_ACTIVE_APP_ID, app.id)
-            .apply()
-        StoreUpdateTrace.event(
-            context, "download", "enqueued", "downloadId=$enqueued",
-            code = enqueued.toInt()
-        )
+        } catch (error: Exception) {
+            StoreUpdateTrace.exception(context, "download_enqueue_exception", error,
+                mapOf("appId" to app.id, "packageName" to app.packageName,
+                    "destinationName" to destinationFile.name))
+            installError = error.message ?: "İndirme başlatılamadı."
+            downloadingApp = null
+            activeDownloadAppId = null
+            StoreUpdateTrace.endSession(context, "error", "DownloadManager enqueue failed")
+            startNextQueuedDownload()
+            finishInstallQueueIfIdle()
+        }
     }
 
     LaunchedEffect(apps) {
