@@ -154,7 +154,31 @@ class StoreDownloadCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
         val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-        if (id < 0) return
+        StoreUpdateTrace.record(context, "background_receiver", "download_complete_received",
+            "DownloadManager completion broadcast received", extra = mapOf(
+                "downloadId" to id, "action" to intent.action))
+        if (id < 0) {
+            StoreUpdateTrace.record(context, "background_receiver", "invalid_download_id",
+                "Broadcast did not contain a valid download id", code = id.toInt())
+            return
+        }
+
+        // The receiver performs file copying, APK parsing and SHA-256 work.
+        // Do not block Android's broadcast main thread while doing disk I/O.
+        val pendingResult = goAsync()
+        Thread({
+            try {
+                handleCompletedDownload(context.applicationContext, id)
+            } catch (error: Exception) {
+                StoreUpdateTrace.exception(context.applicationContext, "background_receiver_exception", error,
+                    mapOf("downloadId" to id))
+            } finally {
+                pendingResult.finish()
+            }
+        }, "store-download-complete-$id").start()
+    }
+
+    private fun handleCompletedDownload(context: Context, id: Long) {
         val prefs = context.getSharedPreferences(StoreUpdateNotifications.PREFS, Context.MODE_PRIVATE)
         val pending = JSONObject(prefs.getString(StoreUpdateNotifications.PENDING, "{}") ?: "{}")
         val keys = pending.keys()
@@ -169,82 +193,145 @@ class StoreDownloadCompletedReceiver : BroadcastReceiver() {
                 break
             }
         }
-        val metadata = item ?: return
+        val metadata = item
+        if (metadata == null) {
+            StoreUpdateTrace.record(context, "background_receiver", "not_tracked",
+                "Completed download is not present in background pending metadata",
+                extra = mapOf("downloadId" to id))
+            return
+        }
+
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val cursor = manager.query(DownloadManager.Query().setFilterById(id))
         if (cursor == null) {
+            StoreUpdateTrace.record(context, "background_receiver", "query_failed",
+                "DownloadManager returned a null cursor", extra = mapOf("downloadId" to id))
             StoreUpdateNotifications.removePendingDownload(context, id)
             return
         }
-        val downloadStatus = cursor.use {
+        val downloadSnapshot = cursor.use {
             if (!it.moveToFirst()) null
-            else it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            else {
+                val status = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                val reason = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                val bytes = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                Triple(status, reason, bytes)
+            }
         }
-        if (downloadStatus != DownloadManager.STATUS_SUCCESSFUL) {
+        if (downloadSnapshot == null) {
+            StoreUpdateTrace.record(context, "background_receiver", "query_empty",
+                "No DownloadManager row for completed download", extra = mapOf("downloadId" to id))
             StoreUpdateNotifications.removePendingDownload(context, id)
             return
         }
+        StoreUpdateTrace.record(context, "background_receiver", "download_status",
+            "Read background download completion status", extra = mapOf(
+                "downloadId" to id, "status" to downloadSnapshot.first,
+                "reason" to downloadSnapshot.second, "bytesDownloaded" to downloadSnapshot.third))
+        if (downloadSnapshot.first != DownloadManager.STATUS_SUCCESSFUL) {
+            StoreUpdateTrace.record(context, "background_receiver", "download_not_successful",
+                "Background download did not complete successfully", code = downloadSnapshot.second,
+                extra = mapOf("downloadId" to id, "status" to downloadSnapshot.first,
+                    "reason" to downloadSnapshot.second))
+            StoreUpdateNotifications.removePendingDownload(context, id)
+            return
+        }
+
         val expectedPackage = metadata.optString("packageName")
         val expectedVersion = metadata.optLong("versionCode")
         val appId = metadata.optString("appId")
-        // DownloadManager's content://downloads URI can require ACCESS_ALL_DOWNLOADS.
-        // This download was explicitly placed in this app's external-files directory,
-        // so read the corresponding file directly instead of opening that provider URI.
         val downloadedFile = try {
             storeDownloadFile(context, appId, expectedVersion)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            StoreUpdateTrace.exception(context, "background_download_file_exception", error,
+                mapOf("downloadId" to id, "appId" to appId, "versionCode" to expectedVersion))
             StoreUpdateNotifications.removePendingDownload(context, id)
             return
         }
+        StoreUpdateTrace.record(context, "background_receiver", if (downloadedFile.isFile && downloadedFile.length() > 0L) "file_found" else "file_missing",
+            "Checked background download destination", extra = mapOf(
+                "downloadId" to id, "appId" to appId, "fileName" to downloadedFile.name,
+                "exists" to downloadedFile.isFile, "sizeBytes" to downloadedFile.length()))
         if (!downloadedFile.isFile || downloadedFile.length() <= 0L) {
             StoreUpdateNotifications.removePendingDownload(context, id)
             return
         }
+
+        val stageStartedAt = System.currentTimeMillis()
         val stagedUri = try {
             createInstallableApkUri(context, downloadedFile)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            StoreUpdateTrace.exception(context, "background_file_stage_exception", error,
+                mapOf("downloadId" to id, "appId" to appId, "apkSizeBytes" to downloadedFile.length()))
             StoreUpdateNotifications.removePendingDownload(context, id)
             return
         }
+        StoreUpdateTrace.record(context, "background_receiver", "file_staged",
+            "Background APK staged in FileProvider cache", extra = mapOf(
+                "downloadId" to id, "appId" to appId, "uriScheme" to stagedUri.scheme,
+                "uriAuthority" to stagedUri.authority,
+                "durationMs" to (System.currentTimeMillis() - stageStartedAt)))
         val identityError = validateApkIdentity(context, stagedUri, expectedPackage, expectedVersion)
         if (identityError != null) {
+            StoreUpdateTrace.record(context, "background_receiver", "identity_validation_failed",
+                identityError, extra = mapOf("downloadId" to id, "appId" to appId,
+                    "expectedPackage" to expectedPackage, "expectedVersion" to expectedVersion))
             StoreUpdateNotifications.removePendingDownload(context, id)
             return
         }
+        StoreUpdateTrace.record(context, "background_receiver", "identity_validation_passed",
+            "APK package, version and signing identity validated",
+            extra = mapOf("downloadId" to id, "appId" to appId,
+                "packageName" to expectedPackage, "versionCode" to expectedVersion))
+
         val expectedSha = metadata.optString("sha256")
         if (expectedSha.isNotBlank()) {
             val digest = MessageDigest.getInstance("SHA-256")
-            context.contentResolver.openInputStream(stagedUri)?.use { input ->
-                val buffer = ByteArray(16 * 1024)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
-                }
-            } ?: run {
+            try {
+                context.contentResolver.openInputStream(stagedUri)?.use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        digest.update(buffer, 0, count)
+                    }
+                } ?: throw java.io.IOException("Staged APK FileProvider URI could not be opened")
+            } catch (error: Exception) {
+                StoreUpdateTrace.exception(context, "background_sha256_read_exception", error,
+                    mapOf("downloadId" to id, "appId" to appId))
                 StoreUpdateNotifications.removePendingDownload(context, id)
                 return
             }
             val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
             if (!actualSha.equals(expectedSha, true)) {
+                StoreUpdateTrace.record(context, "background_receiver", "sha256_failed",
+                    "Background APK SHA-256 does not match catalog",
+                    extra = mapOf("downloadId" to id, "appId" to appId,
+                        "expectedSha256" to expectedSha, "actualSha256" to actualSha))
                 StoreUpdateNotifications.removePendingDownload(context, id)
                 return
             }
         }
+        StoreUpdateTrace.record(context, "background_receiver", "sha256_passed",
+            if (expectedSha.isBlank()) "No catalog SHA-256 supplied; identity checks passed" else "Background APK SHA-256 validated",
+            extra = mapOf("downloadId" to id, "appId" to appId, "sha256Expected" to expectedSha.isNotBlank()))
+
         val ready = JSONObject(prefs.getString(StoreUpdateNotifications.READY, "{}") ?: "{}")
         ready.put(appId, JSONObject(metadata.toString()).put("uri", stagedUri.toString()))
-        StoreUpdateNotifications.appendReadyAppId(context, metadata.optString("appId"))
+        StoreUpdateNotifications.appendReadyAppId(context, appId)
         pending.remove(matchedKey)
         prefs.edit()
             .putString(StoreUpdateNotifications.PENDING, pending.toString())
             .putString(StoreUpdateNotifications.READY, ready.toString())
             .apply()
+        StoreUpdateTrace.record(context, "background_receiver", "ready_saved",
+            "Validated background APK saved to ready queue", extra = mapOf(
+                "downloadId" to id, "appId" to appId, "readyQueue" to StoreUpdateNotifications.readyAppIds(context).joinToString(",")))
+
         StoreUpdateNotifications.ensureChannel(context)
-        val open = Intent(context, StoreActivity::class.java).putExtra("install_app_id", metadata.optString("appId"))
+        val open = Intent(context, StoreActivity::class.java).putExtra("install_app_id", appId)
         val pi = PendingIntent.getActivity(
-            context,
-            id.toInt(),
-            open,
+            context, id.toInt(), open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(context, StoreUpdateNotifications.CHANNEL)
@@ -257,7 +344,11 @@ class StoreDownloadCompletedReceiver : BroadcastReceiver() {
             .build()
         try {
             NotificationManagerCompat.from(context).notify(id.toInt(), notification)
-        } catch (_: SecurityException) {
+            StoreUpdateTrace.record(context, "background_receiver", "notification_posted",
+                "Ready-update notification posted", extra = mapOf("downloadId" to id, "appId" to appId))
+        } catch (error: Exception) {
+            StoreUpdateTrace.exception(context, "background_notification_exception", error,
+                mapOf("downloadId" to id, "appId" to appId))
         }
     }
 }
