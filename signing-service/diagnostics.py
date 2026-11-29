@@ -159,10 +159,29 @@ async def ingest_mobile_logs(request: Request, x_diagnostics_app: str | None = H
     if not isinstance(events, list):
         log_text = payload.get("log_text")
         if isinstance(log_text, str) and log_text.strip():
-            events = [
-                {"event": "local_log_line", "level": "INFO", "message": line}
-                for line in log_text.splitlines() if line.strip()
-            ]
+            # My App Store sends a complete JSON diagnostic export in log_text.
+            # Parse its timeline instead of turning every pretty-printed JSON line
+            # into a separate event (which could exceed MAX_EVENTS_PER_BATCH).
+            try:
+                exported = json.loads(log_text)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                exported = None
+            if isinstance(exported, dict):
+                timeline = exported.get("timeline")
+                if isinstance(timeline, list) and timeline:
+                    events = timeline[-MAX_EVENTS_PER_BATCH:]
+                else:
+                    events = [{
+                        "event": "diagnostic_export",
+                        "level": "INFO",
+                        "message": json.dumps(_redact(exported), ensure_ascii=False, separators=(",", ":")),
+                    }]
+            else:
+                lines = [line for line in log_text.splitlines() if line.strip()]
+                events = [
+                    {"event": "local_log_line", "level": "INFO", "message": line}
+                    for line in lines[-MAX_EVENTS_PER_BATCH:]
+                ]
         else:
             raise HTTPException(status_code=400, detail="events_or_log_text_required")
     if not events or len(events) > MAX_EVENTS_PER_BATCH:
