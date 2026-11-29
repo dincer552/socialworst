@@ -571,9 +571,21 @@ private fun StoreScreen(
             if (completedId != null) {
                 val installedApp = apps.firstOrNull { it.id == completedId }
                 val installedVersion = installedApp?.let { getInstalledVersionCode(context, it.packageName) }
+                StoreUpdateTrace.record(context, "installer_return", "package_state_checked",
+                    "Returned to store; checking if Android installation completed", extra = mapOf(
+                        "appId" to completedId, "packageName" to installedApp?.packageName,
+                        "expectedVersionCode" to installedApp?.versionCode,
+                        "installedVersionCode" to installedVersion,
+                        "readyQueue" to readyOrder.joinToString(","),
+                        "downloadQueue" to updateQueueIds.joinToString(",")
+                    ))
                 if (installedApp != null && installedVersion != null &&
                     installedVersion >= installedApp.versionCode.toLong()
                 ) {
+                    StoreUpdateTrace.record(context, "installer_return", "success",
+                        "Installed package version matches catalog", extra = mapOf(
+                            "appId" to completedId, "packageName" to installedApp.packageName,
+                            "installedVersionCode" to installedVersion))
                     StoreUpdateNotifications.removeReady(context, completedId)
                     readyOrder = readyOrder.filterNot { it == completedId }
                     Toast.makeText(context, "${installedApp.name} güncellendi", Toast.LENGTH_SHORT).show()
@@ -588,6 +600,13 @@ private fun StoreScreen(
                         setInstallQueueActive(false)
                     }
                 } else {
+                    StoreUpdateTrace.record(context, "installer_return", "not_installed",
+                        "Returned from installer but expected package version is not installed; possible cancel or pending installer failure",
+                        extra = mapOf("appId" to completedId,
+                            "packageName" to installedApp?.packageName,
+                            "expectedVersionCode" to installedApp?.versionCode,
+                            "installedVersionCode" to installedVersion,
+                            "interpretation" to "Cannot distinguish user cancel from installer failure with ACTION_INSTALL_PACKAGE alone"))
                     // Cancellation pauses the install chain; the validated APK stays ready for retry.
                     installingAppId = null
                     manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
@@ -597,6 +616,9 @@ private fun StoreScreen(
                     setInstallQueueActive(false)
                 }
             } else if (updatePhase == "kuruluyor") {
+                StoreUpdateTrace.record(context, "installer_return", "no_active_package",
+                    "Activity resumed without a persisted installing package id",
+                    extra = mapOf("activeUpdateAppId" to activeUpdateAppId))
                 updatePhase = null
                 activeUpdateAppId = null
             }
@@ -608,8 +630,14 @@ private fun StoreScreen(
         refreshCatalog()
         val installAppIdFromIntent = installRequest?.first
         if (installAppIdFromIntent != null) {
+            StoreUpdateTrace.record(context, "notification", "install_intent_received",
+                "User opened ready-update notification", extra = mapOf("appId" to installAppIdFromIntent))
             setInstallQueueActive(true)
             val uri = StoreUpdateNotifications.installUri(context, installAppIdFromIntent)
+            StoreUpdateTrace.record(context, "notification", if (uri != null) "ready_apk_found" else "ready_apk_missing",
+                "Lookup prepared APK for notification install action", extra = mapOf(
+                    "appId" to installAppIdFromIntent, "uriScheme" to uri?.scheme,
+                    "uriAuthority" to uri?.authority))
             if (uri != null) {
                 installUri = null
                 installPackageName = null
@@ -635,6 +663,9 @@ private fun StoreScreen(
                     installPackageName = StoreUpdateNotifications.installPackageName(context, installAppIdFromIntent)
                     readyInstallAppId = installAppIdFromIntent
                 } catch (error: Exception) {
+                    StoreUpdateTrace.exception(context, "notification_install_prepare_exception", error,
+                        mapOf("appId" to installAppIdFromIntent, "sourceUriScheme" to uri.scheme,
+                            "sourceUriAuthority" to uri.authority))
                     installError = error.message ?: "APK kurulum için hazırlanamadı."
                     installingAppId = null
                     manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
@@ -643,6 +674,10 @@ private fun StoreScreen(
                     setInstallQueueActive(false)
                     finishInstallQueueIfIdle()
                 }
+                StoreUpdateTrace.record(context, "file_stage", if (installUri != null) "notification_stage_ready" else "notification_stage_missing",
+                    "Notification APK preparation completed", extra = mapOf(
+                        "appId" to installAppIdFromIntent, "packageName" to installPackageName,
+                        "uriScheme" to installUri?.scheme, "uriAuthority" to installUri?.authority))
                 if (installUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     !context.packageManager.canRequestPackageInstalls()
                 ) {
