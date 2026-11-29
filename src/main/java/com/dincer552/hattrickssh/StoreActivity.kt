@@ -1387,12 +1387,38 @@ private fun getInstalledVersionCode(context: Context, packageName: String): Long
 }
 
 private fun validateDownloadedApk(context: Context, uri: Uri, app: StoreAppListing): String? {
+    val startedAt = System.currentTimeMillis()
     val expectedVersion = app.release?.versionCode?.toLong()
-        ?: return "Katalogda beklenen APK sürümü bulunamadı."
+    if (expectedVersion == null) {
+        StoreUpdateTrace.record(context, "apk_validation", "missing_expected_version",
+            "Catalog does not contain an expected APK version", extra = mapOf("appId" to app.id))
+        return "Katalogda beklenen APK sürümü bulunamadı."
+    }
+    StoreUpdateTrace.record(context, "apk_validation", "identity_started",
+        "Validating APK package, version and signing certificate", extra = mapOf(
+            "appId" to app.id, "packageName" to app.packageName, "expectedVersionCode" to expectedVersion,
+            "uriScheme" to uri.scheme, "uriAuthority" to uri.authority))
     val identityError = validateApkIdentity(context, uri, app.packageName, expectedVersion)
-    if (identityError != null) return identityError
+    if (identityError != null) {
+        StoreUpdateTrace.record(context, "apk_validation", "identity_failed", identityError,
+            extra = mapOf("appId" to app.id, "packageName" to app.packageName,
+                "expectedVersionCode" to expectedVersion,
+                "durationMs" to (System.currentTimeMillis() - startedAt)))
+        return identityError
+    }
+    StoreUpdateTrace.record(context, "apk_validation", "identity_passed",
+        "Package name, exact version and signing certificate checks passed",
+        extra = mapOf("appId" to app.id, "packageName" to app.packageName,
+            "expectedVersionCode" to expectedVersion,
+            "durationMs" to (System.currentTimeMillis() - startedAt)))
     val expected = app.release?.sha256
-    if (expected.isNullOrBlank()) return null
+    if (expected.isNullOrBlank()) {
+        StoreUpdateTrace.record(context, "apk_validation", "sha256_skipped",
+            "Catalog does not provide SHA-256; package identity checks passed",
+            extra = mapOf("appId" to app.id,
+                "durationMs" to (System.currentTimeMillis() - startedAt)))
+        return null
+    }
     return try {
         val digest = MessageDigest.getInstance("SHA-256")
         context.contentResolver.openInputStream(uri)?.use { input ->
@@ -1402,11 +1428,24 @@ private fun validateDownloadedApk(context: Context, uri: Uri, app: StoreAppListi
                 if (count < 0) break
                 digest.update(buffer, 0, count)
             }
-        } ?: return "İndirilen APK okunamadı."
+        } ?: throw java.io.IOException("Staged APK FileProvider URI could not be opened")
         val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        if (actual.equals(expected, ignoreCase = true)) null
-        else "APK SHA-256 doğrulaması başarısız. Kurulum iptal edildi."
+        if (actual.equals(expected, ignoreCase = true)) {
+            StoreUpdateTrace.record(context, "apk_validation", "sha256_passed",
+                "APK SHA-256 matches catalog", extra = mapOf("appId" to app.id,
+                    "expectedSha256" to expected, "actualSha256" to actual,
+                    "durationMs" to (System.currentTimeMillis() - startedAt)))
+            null
+        } else {
+            StoreUpdateTrace.record(context, "apk_validation", "sha256_failed",
+                "APK SHA-256 does not match catalog", extra = mapOf("appId" to app.id,
+                    "expectedSha256" to expected, "actualSha256" to actual,
+                    "durationMs" to (System.currentTimeMillis() - startedAt)))
+            "APK SHA-256 doğrulaması başarısız. Kurulum iptal edildi."
+        }
     } catch (error: Exception) {
+        StoreUpdateTrace.exception(context, "apk_sha256_exception", error,
+            mapOf("appId" to app.id, "durationMs" to (System.currentTimeMillis() - startedAt)))
         "APK doğrulanamadı: ${error.message ?: "bilinmeyen hata"}"
     }
 }
