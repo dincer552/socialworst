@@ -293,14 +293,26 @@ private fun StoreScreen(
     }
 
     fun setInstallQueueActive(active: Boolean) {
+        val previous = installQueueActive
         installQueueActive = active
         manualQueuePrefs.edit().putBoolean(MANUAL_INSTALL_QUEUE_ACTIVE, active).apply()
+        if (previous != active) StoreUpdateTrace.record(context, "install_queue",
+            if (active) "activated" else "deactivated", "Install queue active state changed",
+            extra = mapOf("previous" to previous, "active" to active,
+                "queuedAppIds" to updateQueueIds.joinToString(","),
+                "readyAppIds" to readyOrder.joinToString(","),
+                "installingAppId" to installingAppId))
     }
 
     val installPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
         val uri = installUri
+        val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+        StoreUpdateTrace.record(context, "permission", if (canInstall) "granted" else "denied",
+            "Returned from unknown-app install permission settings", extra = mapOf(
+                "resultCode" to result.resultCode, "canRequestPackageInstalls" to canInstall,
+                "installingAppId" to installingAppId, "uriScheme" to uri?.scheme))
         if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             context.packageManager.canRequestPackageInstalls()
         ) {
@@ -334,7 +346,15 @@ private fun StoreScreen(
     }
 
     fun launchReadyInstall(app: StoreAppListing, uri: Uri) {
-        if (installingAppId != null) return
+        if (installingAppId != null) {
+            StoreUpdateTrace.record(context, "install", "launch_blocked", "Another install is active",
+                extra = mapOf("requestedAppId" to app.id, "installingAppId" to installingAppId))
+            return
+        }
+        StoreUpdateTrace.record(context, "install", "prepare_start", "Preparing ready APK",
+            extra = mapOf("appId" to app.id, "packageName" to app.packageName,
+                "versionCode" to app.versionCode, "sourceUriScheme" to uri.scheme,
+                "sourceUriAuthority" to uri.authority))
         installError = null
         installUri = null
         installPackageName = app.packageName
@@ -347,24 +367,38 @@ private fun StoreScreen(
         // before handing it to Android's package installer.
         scope.launch {
             try {
+                val stageStarted = System.currentTimeMillis()
                 val stagedUri = withContext(Dispatchers.IO) {
                     try {
                         createInstallableApkUri(context, uri)
                     } catch (staleDownloadUri: Exception) {
+                        StoreUpdateTrace.record(context, "file_stage", "source_uri_unreadable",
+                            staleDownloadUri.message ?: staleDownloadUri.javaClass.simpleName,
+                            extra = mapOf("appId" to app.id, "uriScheme" to uri.scheme,
+                                "uriAuthority" to uri.authority))
                         val downloadedFile = storeDownloadFile(context, app.id, app.versionCode.toLong())
                         if (!downloadedFile.isFile || downloadedFile.length() <= 0L) throw staleDownloadUri
                         createInstallableApkUri(context, downloadedFile)
                     }
                 }
+                StoreUpdateTrace.record(context, "file_stage", "success", "Ready APK staged in FileProvider cache",
+                    extra = mapOf("appId" to app.id, "stagedUriScheme" to stagedUri.scheme,
+                        "stagedUriAuthority" to stagedUri.authority,
+                        "durationMs" to (System.currentTimeMillis() - stageStarted)))
                 installUri = stagedUri
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     !context.packageManager.canRequestPackageInstalls()
                 ) {
                     updatePhase = "izin"
+                    StoreUpdateTrace.record(context, "permission", "request_started",
+                        "Opening Android unknown-app install permission settings",
+                        extra = mapOf("packageName" to context.packageName, "appId" to app.id))
                     installPermissionLauncher.launch(
                         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
                     )
                 } else {
+                    StoreUpdateTrace.record(context, "permission", "already_granted",
+                        "Unknown-app installation permission already granted", extra = mapOf("appId" to app.id))
                     updatePhase = "kuruluyor"
                     val error = launchStoreInstallOrUpdate(
                         context, stagedUri, app.packageName, app.versionCode.toLong()
@@ -379,6 +413,8 @@ private fun StoreScreen(
                     }
                 }
             } catch (error: Exception) {
+                StoreUpdateTrace.exception(context, "install_prepare_exception", error,
+                    mapOf("appId" to app.id, "packageName" to app.packageName, "sourceUriScheme" to uri.scheme))
                 installError = "APK kurulum için hazırlanamadı: ${error.message ?: error.javaClass.simpleName}"
                 installingAppId = null
                 manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
@@ -398,11 +434,13 @@ private fun StoreScreen(
     }
 
     fun finishInstallQueueIfIdle() {
-        if (installQueueActive && readyOrder.isEmpty() && updateQueueIds.isEmpty() &&
+        val idle = readyOrder.isEmpty() && updateQueueIds.isEmpty() &&
             downloadId == null && downloadingApp == null && validatingAppId == null && installingAppId == null
-        ) {
-            setInstallQueueActive(false)
-        }
+        StoreUpdateTrace.record(context, "install_queue", if (idle) "idle" else "not_idle",
+            "Install queue idle check", extra = mapOf("readyCount" to readyOrder.size,
+                "queuedCount" to updateQueueIds.size, "downloadId" to downloadId,
+                "validatingAppId" to validatingAppId, "installingAppId" to installingAppId))
+        if (installQueueActive && idle) setInstallQueueActive(false)
     }
 
     fun startNextQueuedDownload() {
