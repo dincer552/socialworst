@@ -22,7 +22,9 @@ APP = FastAPI(title="My App Store APK Signer", docs_url=None, redoc_url=None)
 
 # Public Instagram Reel streaming is isolated behind its own URL namespace.
 from instagram_stream import router as instagram_stream_router
+from diagnostics import router as diagnostics_router
 APP.include_router(instagram_stream_router)
+APP.include_router(diagnostics_router)
 DATA_DIR = Path(os.environ.get("SIGNING_DATA_DIR", "/var/lib/apk-signing"))
 KEY_DIR = DATA_DIR / "keys"
 REPOSITORY_FILE = DATA_DIR / "repositories.enc"
