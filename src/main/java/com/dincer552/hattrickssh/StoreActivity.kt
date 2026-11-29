@@ -1346,16 +1346,16 @@ private fun UpdateTraceDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Güncelleme logu (JSON)", fontWeight = FontWeight.Bold) },
+        title = { Text("Sistem logları • ${StoreUpdateTrace.timelineCount(LocalContext.current)} olay", fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 Text(
-                    "Bu metni kopyalayıp gönder. Her aşama, süre ve hata kodu kayıtlı.",
+                    "PAYLAŞ, tüm JSON tanılama dosyasını ek olarak gönderir. Zaman çizelgesi; kuyruk, indirme, doğrulama, izin, FileProvider, Android kurulum ekranı, bekleme süreleri, Activity yaşam döngüsü ve hataları içerir.",
                     color = StoreMuted,
                     fontSize = 11.sp
                 )
                 Spacer(Modifier.height(8.dp))
-                Text(json, color = Color.White, fontSize = 10.sp)
+                Text(json.takeLast(16000), color = Color.White, fontSize = 9.sp)
             }
         },
         confirmButton = {
