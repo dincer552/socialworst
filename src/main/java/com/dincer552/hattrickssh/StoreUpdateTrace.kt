@@ -201,6 +201,7 @@ object StoreUpdateTrace {
                 .put("activeDownloadId", if (downloadId > 0) downloadId else JSONObject.NULL)
                 .put("activeDownloadAppId", queuePrefs.getString("active_app_id", JSONObject.NULL.toString()))
                 .put("installingAppId", queuePrefs.getString("installing_app_id", JSONObject.NULL.toString()))
+                .put("installStartedAtMs", queuePrefs.getLong("install_started_at", 0L))
                 .put("installQueueActive", queuePrefs.getBoolean("install_queue_active", false))
                 .put("readyAppIds", JSONArray(ready))
                 .put("pendingBackgroundDownloads", pending))
