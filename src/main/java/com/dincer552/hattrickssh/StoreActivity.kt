@@ -755,6 +755,8 @@ private fun StoreScreen(
         val id = downloadId ?: return@LaunchedEffect
         val activeApp = downloadingApp ?: return@LaunchedEffect
         var lastLoggedMilestone = -1
+        var lastDownloadStatus: Int? = null
+        var lastDownloadReason: Int? = null
         StoreUpdateTrace.record(context, "download_monitor", "started", "Download progress monitor attached",
             extra = mapOf("downloadId" to id, "appId" to activeApp.id))
         while (true) {
@@ -795,6 +797,16 @@ private fun StoreScreen(
                 break
             }
             downloadPercent = snapshot.second
+            if (lastDownloadStatus != snapshot.first || lastDownloadReason != snapshot.third) {
+                StoreUpdateTrace.record(context, "download_status", "changed",
+                    "DownloadManager status or reason changed", code = snapshot.third,
+                    extra = mapOf("downloadId" to id, "appId" to activeApp.id,
+                        "previousStatus" to lastDownloadStatus, "status" to snapshot.first,
+                        "previousReason" to lastDownloadReason, "reason" to snapshot.third,
+                        "percent" to snapshot.second))
+                lastDownloadStatus = snapshot.first
+                lastDownloadReason = snapshot.third
+            }
             val milestone = (snapshot.second / 10) * 10
             if (milestone >= 0 && milestone > lastLoggedMilestone) {
                 lastLoggedMilestone = milestone
