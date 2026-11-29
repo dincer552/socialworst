@@ -78,6 +78,11 @@ object StoreUpdateNotifications {
         )
         appendReadyAppId(context, app.id)
         prefs.edit().putString(READY, ready.toString()).apply()
+        StoreUpdateTrace.record(context, "ready_apk", "saved", "Validated APK metadata persisted",
+            extra = mapOf("appId" to app.id, "packageName" to app.packageName,
+                "versionCode" to app.versionCode, "versionName" to app.versionName,
+                "uriScheme" to uri.scheme, "uriAuthority" to uri.authority,
+                "readyQueue" to readyAppIds(context).joinToString(",")))
     }
 
     fun appendReadyAppId(context: Context, appId: String) {
@@ -131,6 +136,8 @@ object StoreUpdateNotifications {
             .putString(READY, ready.toString())
             .putString(READY_ORDER, nextOrder.toString())
             .apply()
+        StoreUpdateTrace.record(context, "ready_apk", "removed", "Prepared APK removed from ready queue",
+            extra = mapOf("appId" to appId, "remainingReadyQueue" to readyAppIds(context).joinToString(",")))
     }
 
     fun removePendingDownload(context: Context, downloadId: Long) {
