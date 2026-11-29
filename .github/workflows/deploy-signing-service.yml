@@ -70,6 +70,8 @@ jobs:
             'sudo tee /tmp/apk-signing-main.py >/dev/null'
           cat signing-service/instagram_stream.py | "${SSH[@]}" \
             'sudo tee /tmp/instagram-stream.py >/dev/null'
+          cat signing-service/diagnostics.py | "${SSH[@]}" \
+            'sudo tee /tmp/diagnostics.py >/dev/null'
           cat signing-service/requirements.txt | "${SSH[@]}" \
             'sudo tee /tmp/apk-signing-requirements.txt >/dev/null'
 
@@ -77,8 +79,9 @@ jobs:
             sudo test -d /opt/apk-signing/signing-service
             sudo install -o root -g root -m 0644 /tmp/apk-signing-main.py /opt/apk-signing/signing-service/main.py
             sudo install -o root -g root -m 0644 /tmp/instagram-stream.py /opt/apk-signing/signing-service/instagram_stream.py
+            sudo install -o root -g root -m 0644 /tmp/diagnostics.py /opt/apk-signing/signing-service/diagnostics.py
             sudo install -o root -g root -m 0644 /tmp/apk-signing-requirements.txt /opt/apk-signing/signing-service/requirements.txt
-            sudo rm -f /tmp/apk-signing-main.py /tmp/instagram-stream.py /tmp/apk-signing-requirements.txt
+            sudo rm -f /tmp/apk-signing-main.py /tmp/instagram-stream.py /tmp/diagnostics.py /tmp/apk-signing-requirements.txt
             sudo /opt/apk-signing/.venv/bin/python -m pip install --disable-pip-version-check -r /opt/apk-signing/signing-service/requirements.txt
             sudo systemctl restart apk-signing
             sleep 3
