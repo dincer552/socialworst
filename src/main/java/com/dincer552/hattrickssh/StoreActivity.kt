@@ -955,6 +955,24 @@ private fun StoreScreen(
                     shape = RoundedCornerShape(24.dp)
                 ) { Text("LOG", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                 OutlinedButton(
+                    onClick = {
+                        StoreUpdateTrace.record(context, "diagnostics", "vm_upload_started", "User sent My App Store diagnostics to central VM")
+                        Toast.makeText(context, "Loglar VM'ye gönderiliyor…", Toast.LENGTH_SHORT).show()
+                        VmLogSender.send(context, StoreUpdateTrace.exportJson(context)) { result ->
+                            result.onSuccess { count ->
+                                StoreUpdateTrace.record(context, "diagnostics", "vm_upload_success", "Central VM accepted $count events")
+                                Toast.makeText(context, "Loglar VM'ye gönderildi ($count olay).", Toast.LENGTH_LONG).show()
+                            }.onFailure { error ->
+                                StoreUpdateTrace.exception(context, "vm_upload_failed", error)
+                                Toast.makeText(context, "Log gönderilemedi: ${error.message}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.size(46.dp, 48.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                    shape = RoundedCornerShape(24.dp)
+                ) { Text("VM", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                OutlinedButton(
                     onClick = { showSettingsMenu = true },
                     modifier = Modifier.size(52.dp, 48.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
