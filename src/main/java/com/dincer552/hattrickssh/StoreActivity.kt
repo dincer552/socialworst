@@ -254,6 +254,14 @@ private fun StoreScreen(
     var showSettingsMenu by remember { mutableStateOf(false) }
     var selectedApp by remember { mutableStateOf<StoreAppListing?>(null) }
 
+    LaunchedEffect(Unit) {
+        StoreUpdateTrace.record(context, "store_state", "restored", "Restored queue state after screen creation",
+            extra = mapOf("queuedAppIds" to updateQueueIds.joinToString(","),
+                "activeDownloadId" to downloadId, "activeDownloadAppId" to activeDownloadAppId,
+                "installingAppId" to installingAppId, "installQueueActive" to installQueueActive,
+                "readyAppIds" to readyOrder.joinToString(",")))
+    }
+
     fun refreshCatalog() {
         if (loading) {
             StoreUpdateTrace.record(context, "catalog", "refresh_ignored", "Catalog refresh already running")
@@ -910,7 +918,10 @@ private fun StoreScreen(
                     Text("⚙", fontSize = 23.sp)
                 }
                 OutlinedButton(
-                    onClick = { refreshCatalog() },
+                    onClick = {
+                        StoreUpdateTrace.record(context, "catalog", "manual_refresh_tapped", "User tapped refresh button")
+                        refreshCatalog()
+                    },
                     enabled = !loading,
                     modifier = Modifier.size(52.dp, 48.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
@@ -949,8 +960,20 @@ private fun StoreScreen(
                         isFirstReady = readyOrder.firstOrNull() == app.id || readyOrder.isEmpty(),
                         downloadPercent = if (activeDownloadAppId == app.id) downloadPercent else 0,
                         refreshKey = "$catalogRevision:$statusRefreshKey",
-                        onOpenDetails = { selectedApp = app },
+                        onOpenDetails = {
+                            StoreUpdateTrace.record(context, "app_card", "details_opened", "User opened app details",
+                                extra = mapOf("appId" to app.id, "packageName" to app.packageName))
+                            selectedApp = app
+                        },
                         onInstall = {
+                            StoreUpdateTrace.record(context, "update_button", "tapped", "User tapped install/update button",
+                                extra = mapOf("appId" to app.id, "appName" to app.name,
+                                    "packageName" to app.packageName, "versionName" to app.versionName,
+                                    "versionCode" to app.versionCode, "alreadyReady" to (readyUri != null),
+                                    "activeDownloadAppId" to activeDownloadAppId,
+                                    "downloadQueue" to updateQueueIds.joinToString(","),
+                                    "readyQueue" to readyOrder.joinToString(","),
+                                    "installingAppId" to installingAppId))
                             installError = null
                             val releaseCode = app.release?.versionCode?.toLong()
                             val readyUri = if (releaseCode != null &&
@@ -958,19 +981,35 @@ private fun StoreScreen(
                             ) StoreUpdateNotifications.installUri(context, app.id) else null
                             when {
                                 readyUri != null -> {
+                                    StoreUpdateTrace.record(context, "install_queue", "ready_item_requested",
+                                        "User requested install of an already prepared APK",
+                                        extra = mapOf("appId" to app.id, "uriScheme" to readyUri.scheme,
+                                            "uriAuthority" to readyUri.authority, "alreadyInstalling" to installingAppId))
                                     setInstallQueueActive(true)
                                     readyOrder = (readyOrder + app.id).distinct()
+                                    StoreUpdateTrace.record(context, "install_queue", "ready_item_enqueued",
+                                        "Prepared APK inserted into FIFO install queue",
+                                        extra = mapOf("appId" to app.id, "readyOrder" to readyOrder.joinToString(",")))
                                     if (installingAppId != null || readyOrder.firstOrNull() != app.id) {
                                         Toast.makeText(context, "Güncellemeler sırayla kurulacak.", Toast.LENGTH_SHORT).show()
                                     } else {
                                         launchNextQueuedInstallIfForeground()
                                     }
                                 }
-                                activeDownloadAppId == app.id || updateQueueIds.contains(app.id) -> Unit
+                                activeDownloadAppId == app.id || updateQueueIds.contains(app.id) -> {
+                                    StoreUpdateTrace.record(context, "download_queue", "duplicate_tap_ignored",
+                                        "App is already downloading or waiting in queue",
+                                        extra = mapOf("appId" to app.id, "activeDownloadAppId" to activeDownloadAppId,
+                                            "queuePosition" to updateQueueIds.indexOf(app.id) + 1))
+                                }
                                 else -> {
                                     setInstallQueueActive(true)
                                     updateQueueIds = updateQueueIds + app.id
                                     writeManualQueueIds(context, updateQueueIds)
+                                    StoreUpdateTrace.record(context, "download_queue", "item_enqueued",
+                                        "App added to FIFO download queue",
+                                        extra = mapOf("appId" to app.id, "queuePosition" to updateQueueIds.indexOf(app.id) + 1,
+                                            "queuedAppIds" to updateQueueIds.joinToString(","), "queueCount" to updateQueueIds.size))
                                     launchNextQueuedInstallIfForeground()
                                     startNextQueuedDownload()
                                 }
