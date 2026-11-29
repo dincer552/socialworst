@@ -111,6 +111,12 @@ jobs:
           trap on_error ERR
           BASE="https://signer.dinceryuksek.com"
           curl --fail --silent --show-error --max-time 10 "$BASE/v1/diagnostics/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") and d.get("service") == "central-mobile-diagnostics"; print("Central mobile diagnostics API: OK")'
+          INGEST_RESULT="$(curl --fail --silent --show-error --max-time 15 \
+            -H "Content-Type: application/json" \
+            -H "X-Diagnostics-App: tv-apk" \
+            -X POST "$BASE/v1/diagnostics/logs" \
+            -d '{"app_id":"tv-apk","package_name":"com.dincer552.tvremote","version_name":"ci-smoke","version_code":0,"android_version":"CI","device":{"manufacturer":"GitHub Actions","model":"smoke-test"},"events":[{"event":"CI_INGEST_SMOKE_TEST","level":"INFO","message":"Central diagnostics upload path verified"}]}')"
+          echo "$INGEST_RESULT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") and d.get("accepted_events") == 1, d; print("Central diagnostics log ingestion: OK; batch=", d.get("batch_id"))'
           HTTP_RESULT="$(curl --silent --show-error --max-time 90 -w '\nHTTP_STATUS:%{http_code}' \
             -H "Content-Type: application/json" \
             -X POST "$BASE/v1/instagram/resolve" \
@@ -119,6 +125,10 @@ jobs:
           RESPONSE="${HTTP_RESULT%$'\n'HTTP_STATUS:*}"
           echo "Resolver HTTP status: $HTTP_STATUS"
           echo "$RESPONSE"
+          if [[ "$HTTP_STATUS" == "422" ]] && grep -Eqi '429 Too Many Requests|HTTP Error 429' <<< "$RESPONSE"; then
+            echo "::warning::Instagram rate-limited the resolver smoke test (HTTP 429); diagnostics health and ingestion checks passed, skipping only the external Reel byte-range test."
+            exit 0
+          fi
           test "$HTTP_STATUS" = "200"
           echo "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("seek_supported") is True, d; print("Anonymous Reel resolve: OK; duration=", d.get("duration"))'
           STREAM_PATH="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["stream_url"])' <<< "$RESPONSE")"
