@@ -1114,7 +1114,7 @@ private fun StoreScreen(
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("my-app-store-diagnostics", json))
                     StoreUpdateTrace.record(context, "diagnostics", "copied", "System diagnostics JSON copied to clipboard",
-                        extra = mapOf("characters" to json.length(), "timelineCount" to StoreUpdateTrace.timelineCount(context)))
+                        extra = mapOf("characters" to json.length, "timelineCount" to StoreUpdateTrace.timelineCount(context)))
                     Toast.makeText(context, "Sistem logları panoya kopyalandı", Toast.LENGTH_SHORT).show()
                 } catch (error: Exception) {
                     StoreUpdateTrace.exception(context, "diagnostics_copy_exception", error)
