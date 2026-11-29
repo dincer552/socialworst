@@ -24,7 +24,12 @@ fun storeDownloadFile(context: Context, appId: String, versionCode: Long): File 
     val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
         ?: throw IOException("Uygulama indirme klasörüne erişilemiyor.")
     val safeId = appId.replace(Regex("[^A-Za-z0-9._-]"), "_")
-    return File(directory, "$safeId-$versionCode.apk")
+    val file = File(directory, "$safeId-$versionCode.apk")
+    StoreUpdateTrace.record(context, "download_file", "path_resolved", "Resolved app-private download file",
+        extra = mapOf("appId" to appId, "fileName" to file.name,
+            "exists" to file.isFile, "sizeBytes" to file.length(),
+            "parentExists" to (directory.exists()), "canRead" to file.canRead()))
+    return file
 }
 
 /** Stages an already downloaded app-private file behind our FileProvider. */
@@ -50,9 +55,13 @@ fun createInstallableApkUri(context: Context, source: Uri): Uri =
 
 @Throws(IOException::class)
 private fun stageInstallableApk(context: Context, openInput: () -> InputStream): Uri {
+    val startedAt = System.currentTimeMillis()
+    StoreUpdateTrace.record(context, "file_stage", "copy_started", "Copying APK to private FileProvider cache")
     val directory = File(context.cacheDir, "store-apks")
     if (!directory.exists() && !directory.mkdirs()) {
-        throw IOException("APK önbellek klasörü oluşturulamadı.")
+        val error = IOException("APK önbellek klasörü oluşturulamadı.")
+        StoreUpdateTrace.exception(context, "file_stage_directory_error", error)
+        throw error
     }
     val target = File.createTempFile("install-", ".apk", directory)
     try {
@@ -62,9 +71,16 @@ private fun stageInstallableApk(context: Context, openInput: () -> InputStream):
         if (!target.isFile || target.length() <= 0L) {
             throw IOException("İndirilen APK boş veya geçersiz.")
         }
-        return FileProvider.getUriForFile(context, context.packageName + ".fileprovider", target)
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", target)
+        StoreUpdateTrace.record(context, "file_stage", "copy_success", "APK copied to FileProvider cache",
+            extra = mapOf("fileName" to target.name, "sizeBytes" to target.length(),
+                "uriScheme" to uri.scheme, "uriAuthority" to uri.authority,
+                "durationMs" to (System.currentTimeMillis() - startedAt)))
+        return uri
     } catch (error: Exception) {
         target.delete()
+        StoreUpdateTrace.exception(context, "file_stage_exception", error,
+            mapOf("targetFileName" to target.name, "durationMs" to (System.currentTimeMillis() - startedAt)))
         if (error is IOException) throw error
         throw IOException("APK kurulum için hazırlanamadı: ${error.message ?: error.javaClass.simpleName}", error)
     }
