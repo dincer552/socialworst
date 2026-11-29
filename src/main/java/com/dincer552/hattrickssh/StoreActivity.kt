@@ -149,11 +149,21 @@ class StoreActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StoreUpdateTrace.record(this, "activity", "on_create", "StoreActivity created", extra = mapOf(
+            "intentAction" to intent?.action,
+            "installAppId" to intent?.getStringExtra("install_app_id"),
+            "savedInstanceState" to (savedInstanceState != null)
+        ))
         window.statusBarColor = android.graphics.Color.rgb(8, 13, 18)
         window.navigationBarColor = android.graphics.Color.BLACK
         // Manual update downloads are now queued by the store UI. Stop the legacy
         // parallel prefetch worker so it cannot bypass the per-app FIFO queue.
-        StoreUpdateWorker.cancelAll(this)
+        try {
+            StoreUpdateWorker.cancelAll(this)
+            StoreUpdateTrace.record(this, "worker", "legacy_worker_cancelled", "Legacy parallel updater cancelled to preserve FIFO queue")
+        } catch (error: Exception) {
+            StoreUpdateTrace.exception(this, "worker_cancel_error", error)
+        }
         captureInstallRequest(intent)
 
         setContent {
@@ -175,6 +185,10 @@ class StoreActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        StoreUpdateTrace.record(this, "activity", "on_new_intent", "StoreActivity received new intent", extra = mapOf(
+            "action" to intent.action,
+            "installAppId" to intent.getStringExtra("install_app_id")
+        ))
         captureInstallRequest(intent)
     }
 
@@ -182,9 +196,16 @@ class StoreActivity : ComponentActivity() {
         super.onResume()
         activityResumedState.value = true
         resumeRevision.intValue += 1
+        StoreUpdateTrace.record(this, "activity", "on_resume", "StoreActivity resumed", extra = mapOf(
+            "resumeRevision" to resumeRevision.intValue,
+            "canRequestPackageInstalls" to (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())
+        ))
     }
 
     override fun onPause() {
+        StoreUpdateTrace.record(this, "activity", "on_pause", "StoreActivity paused", extra = mapOf(
+            "resumeRevision" to resumeRevision.intValue
+        ))
         activityResumedState.value = false
         super.onPause()
     }
@@ -234,13 +255,25 @@ private fun StoreScreen(
     var selectedApp by remember { mutableStateOf<StoreAppListing?>(null) }
 
     fun refreshCatalog() {
-        if (loading) return
+        if (loading) {
+            StoreUpdateTrace.record(context, "catalog", "refresh_ignored", "Catalog refresh already running")
+            return
+        }
         loading = true
         loadError = null
+        val refreshStartedAt = System.currentTimeMillis()
+        StoreUpdateTrace.record(context, "catalog", "refresh_start", "Catalog refresh started")
         scope.launch {
             try {
                 apps = StoreCatalogManager.loadCatalog(context)
                 catalogRevision++
+                StoreUpdateTrace.record(context, "catalog", "refresh_success", "Catalog loaded", extra = mapOf(
+                    "appCount" to apps.size,
+                    "durationMs" to (System.currentTimeMillis() - refreshStartedAt),
+                    "usedCache" to StoreCatalogManager.usedCache,
+                    "httpCode" to StoreCatalogManager.lastHttpCode,
+                    "errorHint" to StoreCatalogManager.lastErrorHint
+                ))
                 if (apps.isEmpty()) {
                     loadError = "Katalog boş. app-catalog.json dosyasını kontrol edin."
                 } else if (StoreCatalogManager.lastErrorHint != null) {
@@ -250,6 +283,9 @@ private fun StoreScreen(
                 }
             } catch (error: Exception) {
                 loadError = error.message ?: "Uygulama kataloğu alınamadı."
+                StoreUpdateTrace.exception(context, "catalog_refresh_exception", error, mapOf(
+                    "durationMs" to (System.currentTimeMillis() - refreshStartedAt)
+                ))
             } finally {
                 loading = false
             }
