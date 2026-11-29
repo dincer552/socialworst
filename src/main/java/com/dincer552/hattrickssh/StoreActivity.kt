@@ -1380,19 +1380,57 @@ private fun validateDownloadedApk(context: Context, uri: Uri, app: StoreAppListi
 
 internal fun launchApkInstaller(context: Context, uri: Uri): String? {
     val installIntent = createApkInstallIntent(uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val canRequestInstalls = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+        context.packageManager.canRequestPackageInstalls()
+    val resolvedActivities = try {
+        context.packageManager.queryIntentActivities(installIntent, 0).map {
+            it.activityInfo?.packageName.orEmpty() + "/" + it.activityInfo?.name.orEmpty()
+        }
+    } catch (error: Exception) {
+        StoreUpdateTrace.exception(context, "installer_resolve_exception", error,
+            mapOf("uriScheme" to uri.scheme, "uriAuthority" to uri.authority))
+        emptyList()
+    }
+    StoreUpdateTrace.record(context, "installer_intent", "prepared", "Prepared Android package install intent",
+        extra = mapOf("action" to installIntent.action, "mimeType" to "application/vnd.android.package-archive",
+            "uriScheme" to uri.scheme, "uriAuthority" to uri.authority,
+            "grantReadPermission" to true, "canRequestPackageInstalls" to canRequestInstalls,
+            "resolvedActivityCount" to resolvedActivities.size,
+            "resolvedActivities" to resolvedActivities.joinToString(",").take(1200),
+            "intentFlags" to installIntent.flags))
     return try {
         try {
+            StoreUpdateTrace.record(context, "installer_ui", "start_activity_called",
+                "Starting ACTION_INSTALL_PACKAGE", extra = mapOf(
+                    "uriScheme" to uri.scheme, "uriAuthority" to uri.authority,
+                    "resolvedActivityCount" to resolvedActivities.size))
             context.startActivity(installIntent)
-        } catch (_: android.content.ActivityNotFoundException) {
+            StoreUpdateTrace.record(context, "installer_ui", "activity_started",
+                "Android accepted ACTION_INSTALL_PACKAGE startActivity request",
+                extra = mapOf("uriAuthority" to uri.authority))
+        } catch (notFound: android.content.ActivityNotFoundException) {
+            StoreUpdateTrace.exception(context, "installer_action_not_found", notFound,
+                mapOf("uriScheme" to uri.scheme, "uriAuthority" to uri.authority))
             val fallback = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 clipData = android.content.ClipData.newUri(context.contentResolver, "APK", uri)
             }
+            StoreUpdateTrace.record(context, "installer_ui", "fallback_start",
+                "Trying ACTION_VIEW package installer fallback",
+                extra = mapOf("action" to fallback.action, "flags" to fallback.flags))
             context.startActivity(fallback)
+            StoreUpdateTrace.record(context, "installer_ui", "fallback_started",
+                "Android accepted ACTION_VIEW installer fallback")
         }
         null
     } catch (error: Exception) {
+        StoreUpdateTrace.exception(context, "installer_start_exception", error,
+            mapOf("uriScheme" to uri.scheme, "uriAuthority" to uri.authority,
+                "canRequestPackageInstalls" to canRequestInstalls,
+                "resolvedActivityCount" to resolvedActivities.size))
+        StoreUpdateTrace.record(context, "installer_ui", "start_failed",
+            error.message ?: error.javaClass.simpleName)
         "Kurulum ekranı açılamadı (${error.javaClass.simpleName}): ${error.message ?: "neden belirtilmedi"}. My App Store için 'Bilinmeyen uygulamaları yükle' iznini kontrol et."
     }
 }
