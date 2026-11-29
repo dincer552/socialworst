@@ -10,6 +10,7 @@ import sqlite3
 import time
 import uuid
 from datetime import datetime, timezone
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -64,13 +65,15 @@ def _redact(value: Any) -> Any:
     return str(value)[:MAX_EVENT_CHARS]
 
 
-def _db() -> sqlite3.Connection:
+@contextmanager
+def _db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, timeout=10)
     connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA journal_mode=WAL")
-    connection.execute("PRAGMA synchronous=NORMAL")
-    connection.executescript(
+    try:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA synchronous=NORMAL")
+        connection.executescript(
         """
         CREATE TABLE IF NOT EXISTS diagnostic_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -99,12 +102,18 @@ def _db() -> sqlite3.Connection:
             PRIMARY KEY(app_id, ip_hash, minute_bucket)
         );
         """
-    )
-    try:
-        os.chmod(DB_PATH, 0o600)
-    except OSError:
-        pass
-    return connection
+        )
+        try:
+            os.chmod(DB_PATH, 0o600)
+        except OSError:
+            pass
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def _admin(authorization: str | None) -> None:
