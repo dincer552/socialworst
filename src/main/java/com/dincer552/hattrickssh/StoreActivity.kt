@@ -678,19 +678,32 @@ private fun StoreScreen(
     LaunchedEffect(downloadId, downloadingApp?.id) {
         val id = downloadId ?: return@LaunchedEffect
         val activeApp = downloadingApp ?: return@LaunchedEffect
+        var lastLoggedMilestone = -1
+        StoreUpdateTrace.record(context, "download_monitor", "started", "Download progress monitor attached",
+            extra = mapOf("downloadId" to id, "appId" to activeApp.id))
         while (true) {
-            val snapshot = withContext(Dispatchers.IO) {
-                val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                val cursor = manager.query(DownloadManager.Query().setFilterById(id)) ?: return@withContext null
-                cursor.use {
-                    if (!it.moveToFirst()) return@use null
-                    val status = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                    val current = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-                    val total = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                    Pair(status, if (total > 0) (current * 100 / total).toInt().coerceIn(0, 100) else 0)
+            val snapshot = try {
+                withContext(Dispatchers.IO) {
+                    val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                    val cursor = manager.query(DownloadManager.Query().setFilterById(id)) ?: return@withContext null
+                    cursor.use {
+                        if (!it.moveToFirst()) return@use null
+                        val status = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                        val current = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                        val total = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                        val reason = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                        Triple(status, if (total > 0) (current * 100 / total).toInt().coerceIn(0, 100) else 0, reason)
+                    }
                 }
+            } catch (error: Exception) {
+                StoreUpdateTrace.exception(context, "download_query_exception", error,
+                    mapOf("downloadId" to id, "appId" to activeApp.id))
+                null
             }
             if (snapshot == null) {
+                StoreUpdateTrace.record(context, "download_monitor", "query_empty",
+                    "DownloadManager returned no row for active download",
+                    extra = mapOf("downloadId" to id, "appId" to activeApp.id))
                 installError = "İndirme durumu okunamadı."
                 downloadId = null
                 downloadingApp = null
@@ -706,6 +719,15 @@ private fun StoreScreen(
                 break
             }
             downloadPercent = snapshot.second
+            val milestone = (snapshot.second / 10) * 10
+            if (milestone >= 0 && milestone > lastLoggedMilestone) {
+                lastLoggedMilestone = milestone
+                StoreUpdateTrace.record(context, "download_progress", "progress",
+                    "Download reached $milestone percent", extra = mapOf(
+                        "downloadId" to id, "appId" to activeApp.id,
+                        "percent" to snapshot.second, "status" to snapshot.first
+                    ))
+            }
             when (snapshot.first) {
                 DownloadManager.STATUS_SUCCESSFUL -> {
                     val app = activeApp
@@ -717,8 +739,18 @@ private fun StoreScreen(
                         .remove(MANUAL_ACTIVE_APP_ID)
                         .apply()
                     activeDownloadAppId = null
+                    StoreUpdateTrace.record(context, "download", "completed",
+                        "DownloadManager reported STATUS_SUCCESSFUL", extra = mapOf(
+                            "downloadId" to finishedId, "appId" to app.id,
+                            "percent" to snapshot.second, "reason" to snapshot.third
+                        ))
                     scope.launch {
                         val sourceFile = storeDownloadFile(context, app.id, app.versionCode.toLong())
+                        StoreUpdateTrace.record(context, "download_file", if (sourceFile.isFile && sourceFile.length() > 0L) "found" else "missing",
+                            "Checking app-specific download destination", extra = mapOf(
+                                "appId" to app.id, "fileName" to sourceFile.name,
+                                "exists" to sourceFile.isFile, "sizeBytes" to sourceFile.length()
+                            ))
                         if (!sourceFile.isFile || sourceFile.length() <= 0L) {
                             installError = "İndirilen APK dosyası bulunamadı: ${sourceFile.name}"
                             StoreUpdateTrace.event(context, "download", "error", "Downloaded file URI missing")
@@ -737,7 +769,10 @@ private fun StoreScreen(
                         activeUpdateAppId = app.id
                         installPackageName = app.packageName
                         val stageStarted = System.currentTimeMillis()
-                        StoreUpdateTrace.event(context, "validate", "start", "Stage + identity + sha256")
+                        StoreUpdateTrace.event(context, "validate", "start", "Stage + identity + sha256",
+                            extra = mapOf("appId" to app.id, "packageName" to app.packageName,
+                                "versionCode" to app.versionCode, "apkSizeBytes" to sourceFile.length(),
+                                "sha256Expected" to !app.release?.sha256.isNullOrBlank()))
                         val staged = try {
                             withContext(Dispatchers.IO) {
                                 val stagedUri = createInstallableApkUri(context, sourceFile)
@@ -754,7 +789,9 @@ private fun StoreScreen(
                             installError = validationError ?: "Paket doğrulanamadı."
                             StoreUpdateTrace.event(
                                 context, "validate", "error", validationError ?: "unknown",
-                                extra = mapOf("durationMs" to validateMs)
+                                extra = mapOf("durationMs" to validateMs, "appId" to app.id,
+                                    "packageName" to app.packageName, "versionCode" to app.versionCode,
+                                    "apkSizeBytes" to sourceFile.length())
                             )
                             validatingAppId = null
                             activeUpdateAppId = null
@@ -763,8 +800,11 @@ private fun StoreScreen(
                             finishInstallQueueIfIdle()
                         } else {
                             StoreUpdateTrace.event(
-                                context, "validate", "ok", "Package ready",
-                                extra = mapOf("durationMs" to validateMs)
+                                context, "validate", "ok", "Package identity, version and checksum checks passed",
+                                extra = mapOf("durationMs" to validateMs, "appId" to app.id,
+                                    "packageName" to app.packageName, "versionCode" to app.versionCode,
+                                    "apkSizeBytes" to sourceFile.length(), "stagedUriScheme" to stagedUri?.scheme,
+                                    "stagedUriAuthority" to stagedUri?.authority)
                             )
                             StoreUpdateNotifications.saveReady(context, app, stagedUri)
                             readyOrder = (readyOrder + app.id).distinct()
@@ -780,7 +820,10 @@ private fun StoreScreen(
                 }
                 DownloadManager.STATUS_FAILED -> {
                     installError = "Güncelleme indirilemedi. İnternet bağlantısını kontrol edin."
-                    StoreUpdateTrace.event(context, "download", "error", "STATUS_FAILED", code = DownloadManager.STATUS_FAILED)
+                    StoreUpdateTrace.event(context, "download", "error", "DownloadManager STATUS_FAILED",
+                        code = snapshot.third, extra = mapOf("downloadId" to id,
+                            "appId" to activeApp.id, "status" to snapshot.first,
+                            "reasonCode" to snapshot.third, "percent" to snapshot.second))
                     StoreUpdateTrace.endSession(context, "error", "download failed")
                     downloadId = null
                     downloadingApp = null
