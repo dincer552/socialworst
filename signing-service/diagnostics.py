@@ -35,9 +35,9 @@ APP_PACKAGES = {
 }
 
 _SECRET_PATTERNS = [
-    re.compile(r"(?i)(authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token|token|password|passwd|api[_-]?key|client[_-]?secret|signature|secret)(\\s*[=:]\\s*)[^\\s,;]+"),
-    re.compile(r"(?i)([?&](?:token|access_token|refresh_token|signature|sig|api_key|key)=)[^&#\\s]+"),
-    re.compile(r"(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+"),
+    re.compile(r"(?i)(authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token|token|password|passwd|api[_-]?key|client[_-]?secret|signature|secret)(\s*[=:]\s*)["']?([^\s,;}"']+)"),
+    re.compile(r"(?i)([?&](?:token|access_token|refresh_token|signature|sig|api_key|key)=)[^&#\s]+"),
+    re.compile(r"(?i)Bearer\s+[A-Za-z0-9._~+/=-]+"),
 ]
 
 
@@ -48,7 +48,7 @@ def _redact(value: Any) -> Any:
             if "Bearer" in pattern.pattern:
                 result = pattern.sub("Bearer <redacted>", result)
             else:
-                result = pattern.sub(lambda m: m.group(1) + (m.group(2) if m.lastindex and m.lastindex >= 2 else "") + "<redacted>", result)
+                result = pattern.sub(lambda match: match.group(1) + match.group(2) + "<redacted>", result)
         return result
     if isinstance(value, list):
         return [_redact(item) for item in value[:500]]
