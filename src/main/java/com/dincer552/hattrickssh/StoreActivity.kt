@@ -966,6 +966,11 @@ private fun StoreScreen(
                             selectedApp = app
                         },
                         onInstall = {
+                            installError = null
+                            val releaseCode = app.release?.versionCode?.toLong()
+                            val readyUri = if (releaseCode != null &&
+                                StoreUpdateNotifications.hasReadyVersion(context, app.id, releaseCode)
+                            ) StoreUpdateNotifications.installUri(context, app.id) else null
                             StoreUpdateTrace.record(context, "update_button", "tapped", "User tapped install/update button",
                                 extra = mapOf("appId" to app.id, "appName" to app.name,
                                     "packageName" to app.packageName, "versionName" to app.versionName,
@@ -974,11 +979,6 @@ private fun StoreScreen(
                                     "downloadQueue" to updateQueueIds.joinToString(","),
                                     "readyQueue" to readyOrder.joinToString(","),
                                     "installingAppId" to installingAppId))
-                            installError = null
-                            val releaseCode = app.release?.versionCode?.toLong()
-                            val readyUri = if (releaseCode != null &&
-                                StoreUpdateNotifications.hasReadyVersion(context, app.id, releaseCode)
-                            ) StoreUpdateNotifications.installUri(context, app.id) else null
                             when {
                                 readyUri != null -> {
                                     StoreUpdateTrace.record(context, "install_queue", "ready_item_requested",
