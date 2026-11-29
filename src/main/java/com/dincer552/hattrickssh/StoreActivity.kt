@@ -315,7 +315,7 @@ private fun StoreScreen(
 
     val installPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) {
+    ) { result ->
         val uri = installUri
         val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
         StoreUpdateTrace.record(context, "permission", if (canInstall) "granted" else "denied",
