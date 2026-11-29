@@ -115,6 +115,7 @@ private const val MANUAL_QUEUE_IDS = "queue_ids"
 private const val MANUAL_ACTIVE_DOWNLOAD_ID = "active_download_id"
 private const val MANUAL_ACTIVE_APP_ID = "active_app_id"
 private const val MANUAL_INSTALLING_APP_ID = "installing_app_id"
+private const val MANUAL_INSTALL_STARTED_AT = "install_started_at"
 private const val MANUAL_INSTALL_QUEUE_ACTIVE = "install_queue_active"
 
 private fun readManualQueueIds(context: Context): List<String> {
@@ -334,7 +335,7 @@ private fun StoreScreen(
             if (error != null) {
                 installError = error
                 installingAppId = null
-                manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
+                manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).remove(MANUAL_INSTALL_STARTED_AT).apply()
                 updatePhase = null
                 activeUpdateAppId = null
                 readyInstallAppId = null
@@ -345,7 +346,7 @@ private fun StoreScreen(
         } else if (uri != null) {
             installError = "Kurulum izni verilmedi. Ayarlar → bilinen kaynaklar: My App Store açın."
             installingAppId = null
-            manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
+            manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).remove(MANUAL_INSTALL_STARTED_AT).apply()
             readyInstallAppId = null
             updatePhase = null
             activeUpdateAppId = null
@@ -368,7 +369,10 @@ private fun StoreScreen(
         installPackageName = app.packageName
         readyInstallAppId = app.id
         installingAppId = app.id
-        manualQueuePrefs.edit().putString(MANUAL_INSTALLING_APP_ID, app.id).apply()
+        manualQueuePrefs.edit()
+            .putString(MANUAL_INSTALLING_APP_ID, app.id)
+            .putLong(MANUAL_INSTALL_STARTED_AT, System.currentTimeMillis())
+            .apply()
         updatePhase = "hazirlaniyor"
         // Older ready-queue entries may still contain DownloadManager's
         // content://downloads URI. Copy every queued APK into our FileProvider
@@ -414,7 +418,7 @@ private fun StoreScreen(
                     if (error != null) {
                         installError = error
                         installingAppId = null
-                        manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
+                        manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).remove(MANUAL_INSTALL_STARTED_AT).apply()
                         updatePhase = null
                         readyInstallAppId = null
                         setInstallQueueActive(false)
@@ -425,7 +429,7 @@ private fun StoreScreen(
                     mapOf("appId" to app.id, "packageName" to app.packageName, "sourceUriScheme" to uri.scheme))
                 installError = "APK kurulum için hazırlanamadı: ${error.message ?: error.javaClass.simpleName}"
                 installingAppId = null
-                manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
+                manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).remove(MANUAL_INSTALL_STARTED_AT).apply()
                 updatePhase = null
                 readyInstallAppId = null
                 setInstallQueueActive(false)
@@ -573,6 +577,32 @@ private fun StoreScreen(
         if (activityResumed) launchNextQueuedInstallIfForeground()
     }
 
+    LaunchedEffect(installingAppId) {
+        val waitingAppId = installingAppId ?: return@LaunchedEffect
+        val startedAt = manualQueuePrefs.getLong(MANUAL_INSTALL_STARTED_AT, System.currentTimeMillis())
+        StoreUpdateTrace.record(context, "installer_wait", "tracking_started",
+            "Started monitoring time spent waiting for Android installer",
+            extra = mapOf("appId" to waitingAppId, "startedAtMs" to startedAt, "phase" to updatePhase))
+        while (installingAppId == waitingAppId) {
+            delay(15_000)
+            if (installingAppId != waitingAppId) break
+            val app = apps.firstOrNull { it.id == waitingAppId }
+            val installedVersion = app?.let { withContext(Dispatchers.IO) {
+                getInstalledVersionCode(context, it.packageName)
+            } }
+            val elapsedMs = System.currentTimeMillis() - startedAt
+            StoreUpdateTrace.record(context, "installer_wait", "still_waiting",
+                "Android installer has not returned control to My App Store",
+                extra = mapOf("appId" to waitingAppId, "packageName" to app?.packageName,
+                    "elapsedMs" to elapsedMs, "phase" to updatePhase,
+                    "expectedVersionCode" to app?.versionCode,
+                    "installedVersionCode" to installedVersion,
+                    "activityResumed" to activityResumed))
+        }
+        StoreUpdateTrace.record(context, "installer_wait", "tracking_stopped",
+            "Installer wait monitor stopped", extra = mapOf("appId" to waitingAppId))
+    }
+
     LaunchedEffect(statusRefreshKey) {
         if (statusRefreshKey > 0 && apps.isNotEmpty() && updatePhase != "izin") {
             val completedId = installingAppId
@@ -598,7 +628,7 @@ private fun StoreScreen(
                     readyOrder = readyOrder.filterNot { it == completedId }
                     Toast.makeText(context, "${installedApp.name} güncellendi", Toast.LENGTH_SHORT).show()
                     installingAppId = null
-                    manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
+                    manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).remove(MANUAL_INSTALL_STARTED_AT).apply()
                     readyInstallAppId = null
                     updatePhase = null
                     activeUpdateAppId = null
@@ -617,7 +647,7 @@ private fun StoreScreen(
                             "interpretation" to "Cannot distinguish user cancel from installer failure with ACTION_INSTALL_PACKAGE alone"))
                     // Cancellation pauses the install chain; the validated APK stays ready for retry.
                     installingAppId = null
-                    manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
+                    manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).remove(MANUAL_INSTALL_STARTED_AT).apply()
                     readyInstallAppId = null
                     updatePhase = null
                     activeUpdateAppId = null
@@ -653,7 +683,10 @@ private fun StoreScreen(
                 updatePhase = "kuruluyor"
                 activeUpdateAppId = installAppIdFromIntent
                 installingAppId = installAppIdFromIntent
-                manualQueuePrefs.edit().putString(MANUAL_INSTALLING_APP_ID, installAppIdFromIntent).apply()
+                manualQueuePrefs.edit()
+                    .putString(MANUAL_INSTALLING_APP_ID, installAppIdFromIntent)
+                    .putLong(MANUAL_INSTALL_STARTED_AT, System.currentTimeMillis())
+                    .apply()
                 try {
                     val stagedUri = withContext(Dispatchers.IO) {
                         try {
@@ -676,7 +709,7 @@ private fun StoreScreen(
                             "sourceUriAuthority" to uri.authority))
                     installError = error.message ?: "APK kurulum için hazırlanamadı."
                     installingAppId = null
-                    manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
+                    manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).remove(MANUAL_INSTALL_STARTED_AT).apply()
                     updatePhase = null
                     activeUpdateAppId = null
                     setInstallQueueActive(false)
@@ -704,7 +737,7 @@ private fun StoreScreen(
                         if (error != null) {
                             installError = error
                             installingAppId = null
-                            manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).apply()
+                            manualQueuePrefs.edit().remove(MANUAL_INSTALLING_APP_ID).remove(MANUAL_INSTALL_STARTED_AT).apply()
                             updatePhase = null
                             activeUpdateAppId = null
                             setInstallQueueActive(false)
