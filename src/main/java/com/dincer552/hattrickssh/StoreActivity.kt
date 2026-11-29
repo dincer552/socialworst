@@ -893,6 +893,15 @@ private fun StoreScreen(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("MY APP STORE", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 OutlinedButton(
+                    onClick = {
+                        StoreUpdateTrace.record(context, "diagnostics", "log_button_tapped", "User opened system diagnostics")
+                        showTraceLog = true
+                    },
+                    modifier = Modifier.size(46.dp, 48.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                    shape = RoundedCornerShape(24.dp)
+                ) { Text("LOG", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                OutlinedButton(
                     onClick = { showSettingsMenu = true },
                     modifier = Modifier.size(52.dp, 48.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
@@ -983,9 +992,13 @@ private fun StoreScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("İMZALAMA") }
                     OutlinedButton(
-                        onClick = { showSettingsMenu = false; showTraceLog = true },
+                        onClick = {
+                            showSettingsMenu = false
+                            StoreUpdateTrace.record(context, "diagnostics", "log_opened_from_settings", "System diagnostics opened from settings")
+                            showTraceLog = true
+                        },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("GÜNCELLEME LOGU") }
+                    ) { Text("SİSTEM LOGLARI") }
                 }
             },
             confirmButton = { TextButton(onClick = { showSettingsMenu = false }) { Text("KAPAT") } },
@@ -1001,16 +1014,32 @@ private fun StoreScreen(
             json = StoreUpdateTrace.exportJson(context),
             onDismiss = { showTraceLog = false },
             onShare = {
-                context.startActivity(Intent.createChooser(StoreUpdateTrace.shareIntent(context), "Güncelleme logu"))
+                try {
+                    val shareIntent = StoreUpdateTrace.shareIntent(context)
+                    StoreUpdateTrace.record(context, "diagnostics", "share_started", "System diagnostic JSON share sheet opened",
+                        extra = mapOf("timelineCount" to StoreUpdateTrace.timelineCount(context)))
+                    context.startActivity(Intent.createChooser(shareIntent, "My App Store sistem loglarını paylaş"))
+                } catch (error: Exception) {
+                    StoreUpdateTrace.exception(context, "diagnostics_share_exception", error)
+                    Toast.makeText(context, "Log dosyası paylaşılamadı: ${error.message}", Toast.LENGTH_LONG).show()
+                }
             },
             onCopy = {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("store-update-log", StoreUpdateTrace.exportJson(context)))
-                Toast.makeText(context, "Log panoya kopyalandı", Toast.LENGTH_SHORT).show()
+                try {
+                    val json = StoreUpdateTrace.exportJson(context)
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("my-app-store-diagnostics", json))
+                    StoreUpdateTrace.record(context, "diagnostics", "copied", "System diagnostics JSON copied to clipboard",
+                        extra = mapOf("characters" to json.length(), "timelineCount" to StoreUpdateTrace.timelineCount(context)))
+                    Toast.makeText(context, "Sistem logları panoya kopyalandı", Toast.LENGTH_SHORT).show()
+                } catch (error: Exception) {
+                    StoreUpdateTrace.exception(context, "diagnostics_copy_exception", error)
+                    Toast.makeText(context, "Log kopyalanamadı: ${error.message}", Toast.LENGTH_LONG).show()
+                }
             },
             onClear = {
                 StoreUpdateTrace.clear(context)
-                Toast.makeText(context, "Loglar temizlendi", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Sistem logları temizlendi", Toast.LENGTH_SHORT).show()
             }
         )
     }
