@@ -23,7 +23,7 @@ Tests mock NVIDIA and do not need an API key or network access.
 
 Copy `.env.example` to `/etc/ai-developer/agent.env` on the VM and replace placeholders. Generate a long random `AI_DEVELOPER_TOKEN` on the VM; do not commit it or package it in the APK. `NVIDIA_MODEL` must be a model available to the NVIDIA account. `AI_DEVELOPER_ALLOWED_REPOSITORIES` is a comma-separated list of `app-id=owner/repo` entries and must match the catalog.
 
-The Android client will later store its gateway connection credential using Android Keystore-backed encrypted preferences. The NVIDIA API key is never sent to Android.
+The Android client stores its gateway connection credential using Android Keystore-backed encryption. The NVIDIA API key is never sent to Android.
 
 ## Run manually for a local smoke test
 
@@ -66,4 +66,17 @@ The systemd unit applies a 256 MiB memory cap and 50% CPU quota as initial guard
 
 ## Security and next phase
 
-This is a personal V1 gateway token, not a full user-identity system. Use HTTPS and an Access policy when making it reachable from Android, and do not reuse the signer admin token. For production multi-device use, replace the shared client token with per-device short-lived sessions. Phase 2 adds the Android detail-page chat UI; Phase 3 adds read-only GitHub diagnostics under the same app/repository allowlist.
+This is a personal V1 gateway token, not a full user-identity system. Use HTTPS and an Access policy when making it reachable from Android, and do not reuse the signer admin token. For production multi-device use, replace the shared client token with per-device short-lived sessions.
+
+Phase 2 adds the Android detail-page chat UI and Android Keystore-backed gateway credential settings. The Python gateway tests, Android unit tests, and unsigned release APK build passed in GitHub Actions run [46497872492](https://github.com/dincer552/socialworst/actions/runs/46497872492). Physical-device UI acceptance is still required.
+
+### Next operational steps
+
+1. Install a test build on a physical Android device and verify the app detail panel, scrolling, keyboard behavior, and existing Store flows.
+2. On the Azure VM, create the dedicated service user, protected environment file, and systemd service. Configure `AI_DEVELOPER_TOKEN`, `NVIDIA_API_KEY`, a model ID available to the NVIDIA account, and the exact app-to-repository allowlist. Never commit real values.
+3. Start the gateway bound to `127.0.0.1:8766`; verify `/health` locally with the bearer token.
+4. Add a private HTTPS tunnel/proxy route with an Access policy. Do not open TCP 8766 in the Azure NSG or expose it directly to the Internet.
+5. From a trusted client, verify `/health` and one `/v1/chat` request over HTTPS. Confirm provider keys do not appear in Android, request logs, or error messages.
+6. Only after live chat works, begin Phase 3 GitHub read-only diagnostics using a GitHub App installation token with minimum `Contents: read` and `Actions: read` permissions. Keep all write permissions disabled.
+
+The VM deployment and live NVIDIA smoke test have not been performed yet. Do not continue to GitHub diagnostics until the gateway is deployed and its HTTPS/authentication path is verified.
