@@ -71,7 +71,7 @@ class GithubDiagnosticsTests(unittest.TestCase):
     def test_decodes_github_job_log_zip_archive(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("0_build.txt", "Gradle task failed\\nCompilation error")
+            archive.writestr("0_build.txt", "Gradle task failed\nCompilation error")
         decoded = agent.decode_job_logs(buffer.getvalue())
         self.assertIn("0_build.txt", decoded)
         self.assertIn("Compilation error", decoded)
@@ -116,11 +116,11 @@ class GithubDiagnosticsTests(unittest.TestCase):
 
         def request_side_effect(path, **kwargs):
             if "/actions/jobs/77/logs" in path:
-                return b"Build failed\\napi_key=nvapi-abcdefghijklmnopqrstuvwxyz\\nsrc/main/java/MainActivity.kt:22: error: unresolved reference"
+                return b"Build failed\napi_key=nvapi-abcdefghijklmnopqrstuvwxyz\nsrc/main/java/MainActivity.kt:22: error: unresolved reference"
             if "/contents/.github/workflows/android.yml" in path:
-                return b"name: Android CI\\nsteps: []"
+                return b"name: Android CI\nsteps: []"
             if "/contents/src/main/java/MainActivity.kt" in path:
-                return b"package test\\nclass MainActivity"
+                return b"package test\nclass MainActivity"
             raise AssertionError("Unexpected GitHub request: " + path)
 
         github_json_mock.side_effect = json_side_effect
