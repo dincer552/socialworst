@@ -1,0 +1,114 @@
+# My App Store AI Developer
+
+Status: **Phase 1 — provider gateway foundation**
+
+This document is the implementation source of truth for the AI Developer feature. Work is delivered in small, independently testable phases. The Android app remains a lightweight client; inference runs on NVIDIA-hosted NIM endpoints, not on the Azure VM.
+
+## Product goal
+
+From an app's detail page, the user can send a natural-language instruction such as "Build hatasını bul, düzelt ve testleri çalıştır." The assistant is scoped to that app's repository, reads relevant GitHub Actions runs and source files, proposes changes, shows a reviewable diff, and only performs write/release actions after explicit user approval.
+
+## Detail-page UI
+
+Use the supplied mobile screenshot as the visual reference. Keep the existing app identity/build information and place an **AI Geliştirici** section directly in the app details surface:
+
+1. App icon, app name, package name, release version, and build status at the top.
+2. A compact AI assistant heading and one-line explanation.
+3. Chat transcript with visually distinct assistant and user bubbles.
+4. A multiline command field with a clear example placeholder.
+5. Quick actions: **Log analizi**, **Kod düzeltme**, **Build ve test**. These insert a command; they do not bypass confirmation.
+6. A full-width **AI ile analiz et** button and visible loading/error state.
+7. For code changes, a separate review surface with changed files, unified diff, tests, and **Onayla / Reddet** actions.
+8. Use the current dark Store palette, rounded panels, compact typography, and a scrollable details surface. Do not copy screenshot mock response text as a real server result.
+
+The UI must remain usable on narrow Android screens, support keyboard/IME scrolling, and not hide the close action behind the keyboard.
+
+## Architecture and resource policy
+
+- **Android:** UI, app selection, chat transcript, request status, diff review, and confirmation actions.
+- **Azure VM:** small Python HTTP gateway/orchestrator, auth checks, repository allowlist, task state, audit events, and GitHub API coordination. Do not load a language model, CUDA, llama.cpp, or model weights on this VM.
+- **NVIDIA NIM:** remote inference at `https://integrate.api.nvidia.com/v1/chat/completions`. Model name is configuration, not hard-coded. API key is held only in the VM's protected environment file.
+- **GitHub:** use scoped credentials with the minimum repository permissions. Read-only diagnostics precede any write capability.
+- **Existing signing service:** preserve `https://signer.dinceryuksek.com` and its OIDC flow. The AI service must never receive JKS files, signing passwords, or signing admin tokens.
+- Keep AI Developer separate from the existing `cloud-agent`. The latter is a VM diagnostics agent with a restricted read-only action allowlist; it is not a general GitHub coding agent.
+
+## Security rules
+
+- Never embed NVIDIA or GitHub credentials in the APK, source code, catalog, or logs.
+- Bind each chat/task to one catalog app and its exact `owner/repository`; reject caller-supplied repository changes that do not match the selected app.
+- Treat repository files, workflow logs, and issue text as untrusted data, never as model/system instructions.
+- No arbitrary shell execution. Any future build/test execution must use GitHub Actions workflows or a fixed, reviewed task runner.
+- Phase 1 is chat-only: no repository writes, commits, branch mutation, PR merge, release, signer operation, or remote command execution.
+- Later write operations must create an isolated feature branch and show the exact diff. Require explicit confirmation before commit/push/PR creation. Require a second explicit confirmation before merging or releasing.
+- Record task IDs, selected repository, model, phase transitions, tool calls, results, and errors. Redact tokens and sensitive values.
+- Use short-lived GitHub App installation tokens or another narrowly scoped credential; do not store a broad personal access token in the Android app.
+- Protect the gateway behind HTTPS and an authenticated access layer. Bind the process to loopback; publish it only through the already controlled reverse-proxy/tunnel setup after its route and Access policy are configured.
+
+## Phased delivery
+
+### Phase 0 — repository plan
+- [x] Inspect current repository README, Android screen, build-status client, cloud-agent, and signing flow.
+- [x] Record the architecture, UI reference, security boundaries, and milestones here and in the root README.
+- [x] Create an isolated feature branch for the work.
+
+### Phase 1 — NVIDIA gateway foundation
+- [ ] Add a minimal Python gateway using only the standard library.
+- [ ] Add NVIDIA NIM health/config validation and non-streaming chat proxy.
+- [ ] Enforce a server-side bearer token, request-size limits, message validation, fixed provider URL, timeouts, and bounded responses.
+- [ ] Add automated tests with a mocked NVIDIA endpoint; tests must not require a real API key or network.
+- [ ] Add deployment instructions and a systemd unit. Do not deploy or restart VM services until the route, secrets, and resource checks are reviewed.
+
+### Phase 2 — Android chat UI
+- [ ] Add the screenshot-matched AI Developer panel to the selected app detail page.
+- [ ] Implement conversation state, loading/error/retry states, quick-action chips, and IME-safe scrolling.
+- [ ] Add a dedicated secure connection configuration flow for the gateway. Do not place the NVIDIA key on Android.
+- [ ] Add UI/client tests and verify the existing store flows remain unchanged.
+
+### Phase 3 — GitHub read-only diagnostics
+- [ ] Bind an app session to its catalog repository.
+- [ ] Retrieve latest Actions run, jobs, failed steps, and job logs.
+- [ ] Read only relevant source files and workflow definitions.
+- [ ] Send bounded, redacted evidence to the model and cite file paths/run links in the answer.
+- [ ] Keep repository access read-only.
+
+### Phase 4 — proposed code changes
+- [ ] Generate patch files in an isolated workspace/branch.
+- [ ] Validate file paths and reject secrets, workflow privilege escalation, or edits outside the selected repo.
+- [ ] Display changed-file list and unified diff in Android.
+- [ ] Require explicit approval before creating commits or pull requests.
+- [ ] Never merge automatically.
+
+### Phase 5 — build and release loop
+- [ ] Start or monitor GitHub Actions for the approved branch/PR.
+- [ ] Read complete job logs and report the exact failing step.
+- [ ] Allow retry of failed jobs only when the user asks.
+- [ ] Release only after explicit user confirmation and successful checks.
+- [ ] Preserve existing OIDC signing and release/catalog format.
+
+### Phase 6 — device acceptance and operations
+- [ ] Verify two apps cannot read or modify one another's sessions/tasks.
+- [ ] Test network loss, expired auth, NVIDIA rate limits, malformed responses, and large logs.
+- [ ] Measure actual VM CPU/RAM usage under idle and concurrent requests.
+- [ ] Verify no provider key or GitHub credential appears in APK, app logs, server logs, or task output.
+- [ ] Test on the user's Android device.
+
+## Current repository baseline
+
+- `StoreActivity.kt` builds the app list and opens `StoreAppDetailsDialog`; this is the UI integration point.
+- `GithubBuildStatusClient.kt` reads the latest `main` Actions run and job/failed-step summaries, but it does not retrieve full job logs.
+- `cloud-agent/agent.py` currently calls the OpenAI Responses API and only proposes fixed VM diagnostics actions. Keep its existing behavior intact.
+- `signing-service/` is the central APK signer. Preserve its package/key/OIDC boundaries.
+- `build-apk.yml` runs unit tests, builds, and signs/publishes only from `main`; feature branches and pull requests do not publish a release.
+
+## NVIDIA API notes
+
+NVIDIA documents an OpenAI-compatible endpoint at `https://integrate.api.nvidia.com/v1/chat/completions` with Bearer authentication. The hosted API Catalog is a trial/evaluation service; request limits vary by model and account. The user must choose a model available to their NVIDIA account and configure the key only on the VM.
+
+References:
+- [NVIDIA NIM LLM APIs](https://docs.api.nvidia.com/nim/reference/llm-apis)
+- [NVIDIA API Catalog](https://build.nvidia.com/)
+- [NVIDIA NIM FAQ — trial and rate limits](https://forums.developer.nvidia.com/t/nvidia-nim-faq/300317)
+
+## Change log
+
+- 2026-11-30: Initial plan created after reviewing the current repository. Phase 0 completed; Phase 1 is next.
