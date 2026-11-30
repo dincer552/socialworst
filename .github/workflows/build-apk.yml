@@ -75,6 +75,23 @@ jobs:
         run: |
           gradle --no-daemon -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" testDebugUnitTest
 
+      - name: Build debug APK for physical-device acceptance
+        if: github.event_name == 'pull_request'
+        run: |
+          gradle --no-daemon -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" assembleDebug
+          APK="$(find build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$APK" && test -s "$APK"
+          echo "DEBUG_APK=$APK" >> "$GITHUB_ENV"
+
+      - name: Upload installable debug APK for PR device testing
+        if: github.event_name == 'pull_request' && env.DEBUG_APK != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: my-app-store-debug-${{ github.run_number }}
+          path: ${{ env.DEBUG_APK }}
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Build unsigned release APK
         # Compile the release variant on PRs too, but keep signing and publishing restricted to main.
         if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
