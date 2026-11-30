@@ -211,7 +211,7 @@ def fetch_repository_files(repository: str, branch: str, log_texts: list[str] | 
             seen_paths.add(item["path"])
 
     # Fetch only source paths explicitly named in compiler/test error lines.
-    source_pattern = re.compile(r"(?P<path>(?:[A-Za-z0-9_.-]+/)*src/[A-Za-z0-9_./-]+\\.(?:kt|java|xml|py))(?::[0-9]+)?")
+    source_pattern = re.compile(r"(?P<path>(?:[A-Za-z0-9_.-]+/)*src/[A-Za-z0-9_./-]+\.(?:kt|java|xml|py))(?::[0-9]+)?")
     for log_text in (log_texts or []):
         for match in source_pattern.finditer(log_text):
             path = match.group("path")
