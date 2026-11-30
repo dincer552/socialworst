@@ -34,7 +34,7 @@ The architecture keeps inference out of the VM:
 - GitHub changes are prepared on an isolated branch and shown as a diff. Commit/PR creation requires explicit approval; merge/release requires a separate approval.
 - The existing OIDC signing service remains isolated. AI must never access JKS files, signing passwords, or signing admin tokens.
 
-The existing `cloud-agent/` remains a restricted VM diagnostics agent; it is not silently repurposed as a code-writing agent. The implementation checklist is in [AI_DEVELOPER_PLAN.md](./AI_DEVELOPER_PLAN.md). **Phase 1 gateway code and six local unit tests are complete on the `feature/ai-developer-foundation` branch.** The gateway has not been deployed to the VM, and no real NVIDIA request has been made. Phase 2 is the screenshot-matched Android chat UI.
+The existing `cloud-agent/` remains a restricted VM diagnostics agent; it is not silently repurposed as a code-writing agent. The implementation checklist is in [AI_DEVELOPER_PLAN.md](./AI_DEVELOPER_PLAN.md). **Phase 1 gateway and six mocked provider tests, plus the Phase 2 app-detail chat UI and encrypted gateway connection settings, are implemented on `feature/ai-developer-foundation`.** GitHub Actions now runs the Python gateway tests; Android CI/device verification is pending. The gateway has not been deployed to the VM, and no real NVIDIA request has been made.
 
 NVIDIA's hosted API Catalog is intended for evaluation/prototyping; model availability and request limits vary by account/model. Configure the NVIDIA key only on the VM. See the [NVIDIA NIM API docs](https://docs.api.nvidia.com/nim/reference/llm-apis).
 
