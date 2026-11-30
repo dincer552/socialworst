@@ -1,6 +1,6 @@
 # My App Store AI Developer
 
-Status: **Phase 1 implemented; Phase 2 Android chat panel added on feature branch; CI/device verification pending**
+Status: **Phase 1 implemented; Phase 2 Android chat panel implemented and CI passed; device acceptance pending**
 
 This document is the implementation source of truth for the AI Developer feature. Work is delivered in small, independently testable phases. The Android app remains a lightweight client; inference runs on NVIDIA-hosted NIM endpoints, not on the Azure VM.
 
@@ -63,14 +63,18 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [x] Add the screenshot-matched AI Developer panel to the selected app detail page.
 - [x] Implement per-app in-memory conversation state, loading/error states, and quick-action chips. IME behavior still needs device verification.
 - [x] Add a dedicated HTTPS gateway URL/token configuration flow using Android Keystore encryption. Do not place the NVIDIA key on Android.
-- [ ] Add UI/client tests, verify keyboard/IME behavior on device, and confirm existing store flows remain unchanged.
+- [x] Run the existing Android unit-test task and unsigned release APK build in GitHub Actions; both passed on 2026-11-30.
+- [ ] Add focused AI client/UI tests, verify keyboard/IME behavior on a physical device, and confirm existing store flows remain unchanged.
 
 ### Phase 3 — GitHub read-only diagnostics
-- [ ] Bind an app session to its catalog repository.
-- [ ] Retrieve latest Actions run, jobs, failed steps, and job logs.
-- [ ] Read only relevant source files and workflow definitions.
-- [ ] Send bounded, redacted evidence to the model and cite file paths/run links in the answer.
-- [ ] Keep repository access read-only.
+- [ ] Define a server-side GitHub credential strategy (prefer GitHub App installation tokens with Contents: read and Actions: read; never put credentials in the APK).
+- [ ] Bind an app session to its catalog app ID and exact owner/repository allowlist.
+- [ ] Retrieve latest Actions run, jobs, failed steps, and bounded job logs.
+- [ ] Read only relevant source files and workflow definitions from the selected repository.
+- [ ] Redact tokens/secrets and cap file/log sizes before model context is assembled.
+- [ ] Send bounded evidence to the model and include workflow run links and repository file paths in its answer.
+- [ ] Add mocked tests for repository isolation, unauthorized access, failed workflows, truncated logs, and secret redaction.
+- [ ] Keep all GitHub operations read-only; do not create branches, commits, PRs, dispatch workflows, or releases in this phase.
 
 ### Phase 4 — proposed code changes
 - [ ] Generate patch files in an isolated workspace/branch.
@@ -115,4 +119,5 @@ References:
 
 - 2026-11-30: Phase 0 repository review and plan completed.
 - 2026-11-30: Phase 1 gateway, repository allowlist, bounded chat proxy, systemd unit, configuration example, and mocked tests added on `feature/ai-developer-foundation`. Six tests passed in CI. No VM deployment or live NVIDIA request was performed.
-- 2026-11-30: Phase 2 AI Developer chat panel, app-scoped request client, and Android Keystore-backed gateway credential settings added. Android CI verification and device keyboard/layout acceptance are pending.
+- 2026-11-30: Phase 2 AI Developer chat panel, app-scoped request client, and Android Keystore-backed gateway credential settings added. GitHub Actions run [46497872492](https://github.com/dincer552/socialworst/actions/runs/46497872492) passed the Python gateway checks, Android unit tests, and unsigned release APK build. Physical-device keyboard/layout acceptance remains pending.
+- 2026-11-30: Next sequence recorded: device UI acceptance; private VM gateway deployment and HTTPS/NVIDIA smoke test; then Phase 3 GitHub read-only diagnostics.
