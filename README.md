@@ -40,7 +40,7 @@ The existing `cloud-agent/` remains a restricted VM diagnostics agent; it is not
 
 The work is being delivered in this order; see [AI_DEVELOPER_PLAN.md](./AI_DEVELOPER_PLAN.md) for the detailed checklist.
 
-1. **Physical-device UI acceptance:** install a test build and verify chat scrolling, keyboard/IME behavior, small-screen layout, connection settings, and that existing Store install/update flows still work.
+1. **Physical-device UI acceptance:** a PR-only Debug APK artifact is now added to the workflow. It uses the `.debug` application ID suffix so it can be installed beside the production Store. After the new CI run uploads it, install that artifact and verify chat scrolling, keyboard/IME behavior, small-screen layout, connection settings, and existing Store install/update flows.
 2. **Private gateway deployment:** configure the NVIDIA model/key and a separate AI gateway token on the Azure VM, install the constrained systemd service, verify loopback health, and expose it only through an authenticated HTTPS tunnel/proxy. Do not open the gateway port publicly.
 3. **Live NVIDIA smoke test:** verify authenticated health and one chat request without exposing the provider key to Android or logs.
 4. **GitHub read-only diagnostics:** use a narrowly scoped GitHub App installation token (Contents: read, Actions: read) to fetch the selected app's latest workflow, failed jobs/steps, bounded logs, and relevant source/workflow files. Enforce the app-to-repository allowlist and redact secrets.
