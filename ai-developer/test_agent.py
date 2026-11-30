@@ -106,11 +106,11 @@ class GithubDiagnosticsTests(unittest.TestCase):
                         {"name": "Run unit tests", "status": "completed", "conclusion": "failure"}
                     ]
                 }]}
-            if path.endswith("/contents/.github/workflows?ref=feature/fix"):
+            if path.endswith("/contents/.github/workflows?ref=feature%2Ffix"):
                 return [{"name": "android.yml", "type": "file"}]
-            if path.endswith("/contents/.github/workflows/android.yml?ref=feature/fix"):
+            if path.endswith("/contents/.github/workflows/android.yml?ref=feature%2Ffix"):
                 return {"type": "file", "download_url": "https://raw.example.invalid/android.yml"}
-            if path.endswith("/contents/src/main/java/MainActivity.kt?ref=feature/fix"):
+            if path.endswith("/contents/src/main/java/MainActivity.kt?ref=feature%2Ffix"):
                 return {"type": "file", "download_url": "https://raw.example.invalid/MainActivity.kt"}
             return {}
 
