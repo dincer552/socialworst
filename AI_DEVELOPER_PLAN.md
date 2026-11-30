@@ -1,6 +1,6 @@
 # My App Store AI Developer
 
-Status: **Phase 1 — provider gateway foundation**
+Status: **Phase 1 implemented on feature branch; VM deployment and live provider test pending**
 
 This document is the implementation source of truth for the AI Developer feature. Work is delivered in small, independently testable phases. The Android app remains a lightweight client; inference runs on NVIDIA-hosted NIM endpoints, not on the Azure VM.
 
@@ -52,11 +52,12 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [x] Create an isolated feature branch for the work.
 
 ### Phase 1 — NVIDIA gateway foundation
-- [ ] Add a minimal Python gateway using only the standard library.
-- [ ] Add NVIDIA NIM health/config validation and non-streaming chat proxy.
-- [ ] Enforce a server-side bearer token, request-size limits, message validation, fixed provider URL, timeouts, and bounded responses.
-- [ ] Add automated tests with a mocked NVIDIA endpoint; tests must not require a real API key or network.
-- [ ] Add deployment instructions and a systemd unit. Do not deploy or restart VM services until the route, secrets, and resource checks are reviewed.
+- [x] Add a minimal Python gateway using only the standard library.
+- [x] Add NVIDIA NIM health/config validation and non-streaming chat proxy.
+- [x] Enforce a server-side bearer token, request-size limits, message validation, fixed provider URL, timeouts, and bounded responses.
+- [x] Add automated tests with a mocked NVIDIA endpoint; tests do not require a real API key or network.
+- [x] Add deployment instructions and a constrained systemd unit.
+- [ ] Configure real VM secrets, verify HTTPS/Access routing, deploy, and perform a live NVIDIA API smoke test. No VM changes have been made in this phase.
 
 ### Phase 2 — Android chat UI
 - [ ] Add the screenshot-matched AI Developer panel to the selected app detail page.
@@ -97,6 +98,7 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - `StoreActivity.kt` builds the app list and opens `StoreAppDetailsDialog`; this is the UI integration point.
 - `GithubBuildStatusClient.kt` reads the latest `main` Actions run and job/failed-step summaries, but it does not retrieve full job logs.
 - `cloud-agent/agent.py` currently calls the OpenAI Responses API and only proposes fixed VM diagnostics actions. Keep its existing behavior intact.
+- `ai-developer/agent.py` is the new Phase 1 chat-only NVIDIA gateway. It binds app IDs to exact repository names and cannot call GitHub or execute commands.
 - `signing-service/` is the central APK signer. Preserve its package/key/OIDC boundaries.
 - `build-apk.yml` runs unit tests, builds, and signs/publishes only from `main`; feature branches and pull requests do not publish a release.
 
@@ -111,4 +113,5 @@ References:
 
 ## Change log
 
-- 2026-11-30: Initial plan created after reviewing the current repository. Phase 0 completed; Phase 1 is next.
+- 2026-11-30: Phase 0 repository review and plan completed.
+- 2026-11-30: Phase 1 gateway, repository allowlist, bounded chat proxy, systemd unit, configuration example, and mocked tests added on `feature/ai-developer-foundation`. Six local unit tests passed. No VM deployment or live NVIDIA request was performed.
