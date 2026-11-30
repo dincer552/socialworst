@@ -9,7 +9,10 @@ A small Python standard-library service for My App Store's app-scoped AI chat. M
 - Server-side allowlist binds each app ID to one exact repository.
 - NVIDIA key and model are read only from the VM environment file.
 - Fixed NVIDIA endpoint, request timeout, maximum request/reply sizes, and at most two concurrent upstream requests.
-- No GitHub API calls, source-code reads, Actions log reads, shell execution, code writes, commits, pushes, PRs, builds, or releases in this phase.
+- Read-only GitHub diagnostics for the latest Actions run, jobs, failed steps, bounded failed-job logs, workflow YAML, and common build configuration files.
+- App ID is resolved against the server-side exact repository allowlist; the Android client cannot select another repository.
+- GitHub evidence is secret-redacted and treated as untrusted model input.
+- No shell execution, repository writes, commits, pushes, PRs, builds, or releases.
 
 ## Local test
 
@@ -21,7 +24,7 @@ Tests mock NVIDIA and do not need an API key or network access.
 
 ## Configuration
 
-Copy `.env.example` to `/etc/ai-developer/agent.env` on the VM and replace placeholders. Generate a long random `AI_DEVELOPER_TOKEN` on the VM; do not commit it or package it in the APK. `NVIDIA_MODEL` must be a model available to the NVIDIA account. `AI_DEVELOPER_ALLOWED_REPOSITORIES` is a comma-separated list of `app-id=owner/repo` entries and must match the catalog.
+Copy `.env.example` to `/etc/ai-developer/agent.env` on the VM and replace placeholders. Generate a long random `AI_DEVELOPER_TOKEN` on the VM; do not commit it or package it in the APK. `NVIDIA_MODEL` must be a model available to the NVIDIA account. `AI_DEVELOPER_ALLOWED_REPOSITORIES` is a comma-separated list of `app-id=owner/repo` entries and must match the catalog. For GitHub diagnostics, set `GITHUB_READ_TOKEN` to a GitHub App installation token restricted to the catalog repositories with only **Contents: read** and **Actions: read** permissions. Installation tokens are short-lived (typically about one hour); this phase accepts the refreshed token through the environment but does not yet implement automatic GitHub App token renewal. Never use a broad personal access token for production.
 
 The Android client stores its gateway connection credential using Android Keystore-backed encryption. The NVIDIA API key is never sent to Android.
 
@@ -53,6 +56,24 @@ curl -X POST http://127.0.0.1:8766/v1/chat \
   -d '{"app_id":"tv-remote","app_name":"TV Kumanda","repository":"dincer552/tv-apk","messages":[{"role":"user","content":"Build hatası için hangi logları paylaşmalıyım?"}]}'
 ```
 
+## Read-only GitHub diagnostics — Phase 3 foundation
+
+When `GITHUB_READ_TOKEN` is configured, every `POST /v1/chat` automatically fetches fresh evidence for the selected app's allowlisted repository before calling NVIDIA:
+
+- Latest Actions workflow run, branch, commit SHA, timestamps, and run URL.
+- Up to 50 jobs and their step names/status/conclusions.
+- Failed-job log excerpts (up to 3 jobs, bounded to 32 KB each).
+- Up to 6 workflow YAML files and a fixed allowlist of common build configuration files.
+- Secret redaction for common key/token/password formats before model context is assembled.
+
+Authenticated `GET /v1/diagnostics?app_id=tv-remote` returns the same read-only evidence without calling NVIDIA. The server resolves `app_id` to its repository; it does not accept a repository override on this endpoint.
+
+The Android response displays the repository, branch, run ID, conclusion, job count, and file count used as evidence. If `GITHUB_READ_TOKEN` is missing, the response explicitly warns that the answer was not based on live GitHub logs.
+
+**Credential setup:** create a GitHub App installed only on the repositories listed in `AI_DEVELOPER_ALLOWED_REPOSITORIES`. Grant only `Contents: read` and `Actions: read`. Generate an installation token and place it in the VM environment as `GITHUB_READ_TOKEN`. The token is never sent to Android or NVIDIA. Because installation tokens expire, refresh and reload it securely; automatic GitHub App JWT/token renewal is a later hardening item.
+
+This phase is read-only. It cannot create branches, edit files, run workflows, open PRs, merge, release, or access the signing service.
+
 ## systemd deployment notes
 
 1. Create a dedicated unprivileged `ai-developer` user.
@@ -77,6 +98,6 @@ Phase 2 adds the Android detail-page chat UI and Android Keystore-backed gateway
 3. Start the gateway bound to `127.0.0.1:8766`; verify `/health` locally with the bearer token.
 4. Add a private HTTPS tunnel/proxy route with an Access policy. Do not open TCP 8766 in the Azure NSG or expose it directly to the Internet.
 5. From a trusted client, verify `/health` and one `/v1/chat` request over HTTPS. Confirm provider keys do not appear in Android, request logs, or error messages.
-6. Only after live chat works, begin Phase 3 GitHub read-only diagnostics using a GitHub App installation token with minimum `Contents: read` and `Actions: read` permissions. Keep all write permissions disabled.
+6. Configure `GITHUB_READ_TOKEN` using a GitHub App installation token with only `Contents: read` and `Actions: read` permissions. Verify `GET /v1/diagnostics?app_id=...` and a chat request that includes real build evidence. Keep all write permissions disabled.
 
 The VM deployment and live NVIDIA smoke test have not been performed yet. Do not continue to GitHub diagnostics until the gateway is deployed and its HTTPS/authentication path is verified.
