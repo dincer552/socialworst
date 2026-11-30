@@ -65,6 +65,8 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [x] Add a dedicated HTTPS gateway URL/token configuration flow using Android Keystore encryption. Do not place the NVIDIA key on Android.
 - [x] Run the existing Android unit-test task and unsigned release APK build in GitHub Actions; both passed on 2026-11-30.
 - [ ] Add focused AI client/UI tests, verify keyboard/IME behavior on a physical device, and confirm existing store flows remain unchanged.
+- [x] Add a PR-only `assembleDebug` + artifact-upload workflow so the `.debug` package can be installed alongside the production Store without replacing it.
+- [ ] Verify the new debug artifact upload in GitHub Actions and install it on the physical device.
 
 ### Phase 3 — GitHub read-only diagnostics
 - [ ] Define a server-side GitHub credential strategy (prefer GitHub App installation tokens with Contents: read and Actions: read; never put credentials in the APK).
@@ -121,3 +123,4 @@ References:
 - 2026-11-30: Phase 1 gateway, repository allowlist, bounded chat proxy, systemd unit, configuration example, and mocked tests added on `feature/ai-developer-foundation`. Six tests passed in CI. No VM deployment or live NVIDIA request was performed.
 - 2026-11-30: Phase 2 AI Developer chat panel, app-scoped request client, and Android Keystore-backed gateway credential settings added. GitHub Actions run [46497872492](https://github.com/dincer552/socialworst/actions/runs/46497872492) passed the Python gateway checks, Android unit tests, and unsigned release APK build. Physical-device keyboard/layout acceptance remains pending.
 - 2026-11-30: Next sequence recorded: device UI acceptance; private VM gateway deployment and HTTPS/NVIDIA smoke test; then Phase 3 GitHub read-only diagnostics.
+- 2026-11-30: Added a pull-request-only debug APK build and artifact upload (14-day retention) for safe physical-device testing. CI verification of this new workflow step is pending.
