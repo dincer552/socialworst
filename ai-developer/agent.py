@@ -211,7 +211,7 @@ def fetch_repository_files(repository: str, branch: str) -> list[dict]:
 
 def decode_job_logs(raw: bytes) -> str:
     """GitHub's job-log endpoint normally redirects to a ZIP archive."""
-    if raw.startswith(b"PK\\x03\\x04"):
+    if raw.startswith(b"PK\x03\x04"):
         chunks: list[str] = []
         total = 0
         try:
@@ -228,11 +228,11 @@ def decode_job_logs(raw: bytes) -> str:
                     if remaining <= 0:
                         break
                     text = data[:remaining].decode("utf-8", errors="replace")
-                    chunks.append(f"--- {info.filename} ---\\n{text}")
+                    chunks.append(f"--- {info.filename} ---\n{text}")
                     total += len(text)
         except (zipfile.BadZipFile, OSError, RuntimeError):
             raise RuntimeError("GitHub job log ZIP arşivi okunamadı.")
-        return "\\n".join(chunks)[-MAX_LOG_CHARS:]
+        return "\n".join(chunks)[-MAX_LOG_CHARS:]
     return raw.decode("utf-8", errors="replace")[-MAX_LOG_CHARS:]
 
 
