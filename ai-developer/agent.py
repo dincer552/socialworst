@@ -40,10 +40,10 @@ UPSTREAM_SLOTS = threading.BoundedSemaphore(value=2)
 REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SAFE_REPO_PATH_PATTERN = re.compile(r"^[A-Za-z0-9_./-]+$")
 SECRET_PATTERNS = [
-    re.compile(r"(?i)(authorization\\s*[:=]\\s*(?:bearer|token)\\s+)[^\\s,;]+"),
-    re.compile(r"(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret)\\s*[:=]\\s*)[^\\s,;]+"),
-    re.compile(r"\\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|nvapi-[A-Za-z0-9_-]{20,})\\b"),
-    re.compile(r"(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]{16,}"),
+    re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer|token)\s+)[^\s,;]+"),
+    re.compile(r"(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret)\s*[:=]\s*)[^\s,;]+"),
+    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|nvapi-[A-Za-z0-9_-]{20,})\b"),
+    re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}"),
 ]
 
 
