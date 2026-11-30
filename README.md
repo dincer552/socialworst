@@ -20,6 +20,24 @@ The store reads [app-catalog.json](./app-catalog.json):
 
 The app checks each latest GitHub Release, downloads the configured APK asset, verifies its SHA-256 digest when available, and asks Android's package installer to install it.
 
+## AI Developer — phased implementation
+
+My App Store will gain an app-scoped AI developer directly inside each app's detail page. The UI follows the mobile reference: app/build summary, **AI Geliştirici** heading, assistant chat bubbles, multiline command box, **Log analizi / Kod düzeltme / Build ve test** quick actions, and a full-width **AI ile analiz et** action. Proposed source changes will be shown as a diff with explicit approval controls.
+
+The architecture keeps inference out of the VM:
+
+- **NVIDIA NIM** runs the model remotely through its OpenAI-compatible API.
+- **Azure VM** runs only a small authenticated gateway/orchestrator, task state, audit logs, and GitHub coordination. No model weights, CUDA, or local LLM runtime are required.
+- **Android** is the UI client. NVIDIA and GitHub credentials must never be embedded in the APK.
+- Each AI session is bound to the exact repository associated with the selected catalog app.
+- Repository/log content is untrusted input. No arbitrary shell execution is allowed.
+- GitHub changes are prepared on an isolated branch and shown as a diff. Commit/PR creation requires explicit approval; merge/release requires a separate approval.
+- The existing OIDC signing service remains isolated. AI must never access JKS files, signing passwords, or signing admin tokens.
+
+The existing `cloud-agent/` remains a restricted VM diagnostics agent; it is not silently repurposed as a code-writing agent. The AI Developer work is tracked step by step in [AI_DEVELOPER_PLAN.md](./AI_DEVELOPER_PLAN.md). Phase 0 (repository inspection and plan) is complete; Phase 1 (NVIDIA gateway foundation) is next.
+
+NVIDIA's hosted API Catalog is intended for evaluation/prototyping; model availability and request limits vary by account/model. Configure the NVIDIA key only on the VM. See the [NVIDIA NIM API docs](https://docs.api.nvidia.com/nim/reference/llm-apis).
+
 ## Central signing
 
 The repository now contains a central signing service in [signing-service](./signing-service/README.md).
