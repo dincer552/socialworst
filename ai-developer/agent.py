@@ -15,7 +15,7 @@ import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, urlopen
 
 HOST = "127.0.0.1"
@@ -156,7 +156,6 @@ def github_json(path: str) -> object:
 def safe_repo_file(repository: str, branch: str, path: str) -> dict | None:
     if not SAFE_REPO_PATH_PATTERN.fullmatch(path) or path.startswith("/") or ".." in path.split("/"):
         return None
-    from urllib.parse import quote
     encoded_path = quote(path, safe="/")
     encoded_branch = quote(branch, safe="")
     try:
@@ -191,7 +190,7 @@ def fetch_repository_files(repository: str, branch: str, log_texts: list[str] | 
     for path in candidates:
         if path == ".github/workflows":
             try:
-                entries = github_json(f"/repos/{repository}/contents/.github/workflows?ref={branch}")
+                entries = github_json(f"/repos/{repository}/contents/.github/workflows?ref={quote(branch, safe='')}")
             except RuntimeError:
                 continue
             if not isinstance(entries, list):
