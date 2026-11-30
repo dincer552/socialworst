@@ -69,7 +69,12 @@ fun AiDeveloperPanel(app: StoreAppListing) {
                 val health = AiDeveloperClient.health(context)
                 connected = health.optBoolean("ok") && health.optBoolean("provider_configured")
                 connectionStatus = if (connected) {
-                    "Bağlı • ${health.optString("model", "NVIDIA NIM")}"
+                    val model = health.optString("model", "NVIDIA NIM")
+                    if (health.optBoolean("github_read_configured")) {
+                        "NVIDIA bağlı • GitHub salt-okunur bağlı • $model"
+                    } else {
+                        "NVIDIA bağlı • GitHub salt-okunur erişimi yapılandırılmadı • $model"
+                    }
                 } else {
                     "Gateway erişilebilir; NVIDIA model ayarı eksik."
                 }
@@ -210,7 +215,7 @@ fun AiDeveloperPanel(app: StoreAppListing) {
             Text("AI BAĞLANTI AYARLARI", fontSize = 10.sp)
         }
         Text(
-            "Not: GitHub loglarını otomatik okuma, kod değişikliği ve build başlatma sonraki aşamalarda eklenecek. Bu sürüm bu işlemleri yaptığını iddia etmez.",
+            "GitHub logları yalnızca sunucuda salt-okunur erişim yapılandırıldığında analiz edilir. Kod değiştirme, build başlatma ve yayınlama henüz etkin değildir.",
             color = AiPanelMuted,
             fontSize = 10.sp
         )
