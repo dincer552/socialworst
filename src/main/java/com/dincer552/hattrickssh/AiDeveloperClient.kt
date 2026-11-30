@@ -120,10 +120,10 @@ object AiDeveloperClient {
                 val files = summary?.optInt("file_count", 0) ?: 0
                 "GitHub kanıtı: ${app.repository} • ${branch.ifBlank { "branch bilinmiyor" }} • " +
                     "${runId?.let { "build #$it" } ?: "workflow bulunamadı"} • " +
-                    "${conclusion.ifBlank { "sonuç bilinmiyor" }} • $jobs job • $files dosya\\n\\n$reply"
+                    "${conclusion.ifBlank { "sonuç bilinmiyor" }} • $jobs job • $files dosya\n\n$reply"
             }
             "not_configured" ->
-                "UYARI: Sunucuda GitHub salt-okunur erişimi yapılandırılmamış. Bu yanıt gerçek Actions logları ve kaynak dosyalar okunmadan hazırlandı.\\n\\n$reply"
+                "UYARI: Sunucuda GitHub salt-okunur erişimi yapılandırılmamış. Bu yanıt gerçek Actions logları ve kaynak dosyalar okunmadan hazırlandı.\n\n$reply"
             else -> reply
         }
     }
