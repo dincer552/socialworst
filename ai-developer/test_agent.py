@@ -78,6 +78,8 @@ class GithubDiagnosticsTests(unittest.TestCase):
         self, github_json_mock, github_request_mock
     ):
         def json_side_effect(path):
+            if path == "/repos/dincer552/tv-apk":
+                return {"default_branch": "main"}
             if path.endswith("/actions/runs?per_page=1"):
                 return {"workflow_runs": [{
                     "id": 1234, "name": "Android CI", "display_title": "Fix build",
