@@ -144,14 +144,11 @@ def github_request(path: str, *, accept: str = "application/vnd.github+json", ma
     return raw
 
 
-def github_json(path: str) -> dict:
+def github_json(path: str) -> object:
     try:
-        value = json.loads(github_request(path).decode("utf-8"))
+        return json.loads(github_request(path).decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RuntimeError("GitHub geçerli JSON döndürmedi.") from error
-    if not isinstance(value, dict):
-        raise RuntimeError("GitHub API yanıt biçimi beklenenden farklı.")
-    return value
 
 
 def safe_repo_file(repository: str, branch: str, path: str) -> dict | None:
@@ -215,14 +212,24 @@ def fetch_github_diagnostics(repository: str) -> dict:
     if not GITHUB_READ_TOKEN:
         raise RuntimeError("GitHub salt-okunur erişim anahtarı sunucuda yapılandırılmamış.")
     encoded_repo = repository
+    repository_info = github_json(f"/repos/{encoded_repo}")
+    if not isinstance(repository_info, dict):
+        raise RuntimeError("GitHub repository bilgisi okunamadı.")
+    default_branch = repository_info.get("default_branch")
+    if not isinstance(default_branch, str) or not default_branch:
+        default_branch = "main"
     runs = github_json(f"/repos/{encoded_repo}/actions/runs?per_page=1")
+    if not isinstance(runs, dict):
+        raise RuntimeError("GitHub Actions yanıtı okunamadı.")
     workflow_runs = runs.get("workflow_runs")
     if not isinstance(workflow_runs, list) or not workflow_runs:
         return {
             "repository": repository,
             "has_workflow_run": False,
             "message": "Bu depoda okunabilir GitHub Actions workflow kaydı bulunamadı.",
-            "files": fetch_repository_files(repository, "main"),
+            "branch": default_branch,
+            "jobs": [],
+            "files": fetch_repository_files(repository, default_branch),
         }
 
     run = workflow_runs[0]
@@ -231,6 +238,8 @@ def fetch_github_diagnostics(repository: str) -> dict:
     if not isinstance(run_id, int) or run_id <= 0 or not branch:
         raise RuntimeError("GitHub son workflow kaydı eksik veya geçersiz alanlar içeriyor.")
     jobs_response = github_json(f"/repos/{repository}/actions/runs/{run_id}/jobs?per_page=50")
+    if not isinstance(jobs_response, dict):
+        raise RuntimeError("GitHub Actions job listesi okunamadı.")
     raw_jobs = jobs_response.get("jobs", [])
     if not isinstance(raw_jobs, list):
         raw_jobs = []
