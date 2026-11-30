@@ -1,0 +1,69 @@
+# AI Developer Gateway — Phase 1
+
+A small Python standard-library service for My App Store's app-scoped AI chat. Model inference is remote: the gateway calls NVIDIA NIM at `https://integrate.api.nvidia.com/v1/chat/completions`. No model weights, CUDA, PyTorch, llama.cpp, or GPU are installed on the Azure VM.
+
+## Phase 1 scope
+
+- Authenticated `GET /health`.
+- Authenticated `POST /v1/chat` with app ID, exact repository, and bounded chat history.
+- Server-side allowlist binds each app ID to one exact repository.
+- NVIDIA key and model are read only from the VM environment file.
+- Fixed NVIDIA endpoint, request timeout, maximum request/reply sizes, and at most two concurrent upstream requests.
+- No GitHub API calls, source-code reads, Actions log reads, shell execution, code writes, commits, pushes, PRs, builds, or releases in this phase.
+
+## Local test
+
+```bash
+python3 -m unittest -v
+```
+
+Tests mock NVIDIA and do not need an API key or network access.
+
+## Configuration
+
+Copy `.env.example` to `/etc/ai-developer/agent.env` on the VM and replace placeholders. Generate a long random `AI_DEVELOPER_TOKEN` on the VM; do not commit it or package it in the APK. `NVIDIA_MODEL` must be a model available to the NVIDIA account. `AI_DEVELOPER_ALLOWED_REPOSITORIES` is a comma-separated list of `app-id=owner/repo` entries and must match the catalog.
+
+The Android client will later store its gateway connection credential using Android Keystore-backed encrypted preferences. The NVIDIA API key is never sent to Android.
+
+## Run manually for a local smoke test
+
+```bash
+export AI_DEVELOPER_TOKEN='replace-me'
+export AI_DEVELOPER_ALLOWED_REPOSITORIES='tv-remote=dincer552/tv-apk'
+export NVIDIA_API_KEY='your-key'
+export NVIDIA_MODEL='meta/llama-3.3-70b-instruct'
+python3 agent.py
+```
+
+The server binds only to `127.0.0.1:8766`. Do not expose this port directly to the Internet. A later deployment step must add the HTTPS reverse-proxy/tunnel route and its Access policy before the Android app connects.
+
+## Health request
+
+```bash
+curl -H "Authorization: Bearer $AI_DEVELOPER_TOKEN" \
+  http://127.0.0.1:8766/health
+```
+
+## Chat request
+
+```bash
+curl -X POST http://127.0.0.1:8766/v1/chat \
+  -H "Authorization: Bearer $AI_DEVELOPER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"app_id":"tv-remote","app_name":"TV Kumanda","repository":"dincer552/tv-apk","messages":[{"role":"user","content":"Build hatası için hangi logları paylaşmalıyım?"}]}'
+```
+
+## systemd deployment notes
+
+1. Create a dedicated unprivileged `ai-developer` user.
+2. Copy this directory to `/opt/ai-developer` and install `ai-developer.service` to `/etc/systemd/system/`.
+3. Create `/etc/ai-developer/agent.env` from `.env.example`; use a restrictive owner/mode such as `root:ai-developer` and `0640`.
+4. Create `/var/lib/ai-developer` owned by `ai-developer` (reserved for later task/audit persistence).
+5. Run `systemctl daemon-reload`, then start and verify the service only after secrets and the route are configured.
+6. Keep the service loopback-only and publish it only through a private HTTPS tunnel/proxy with authentication. Do not open port 8766 in the Azure NSG.
+
+The systemd unit applies a 256 MiB memory cap and 50% CPU quota as initial guardrails. These are not measured resource guarantees; monitor actual usage before changing them.
+
+## Security and next phase
+
+This is a personal V1 gateway token, not a full user-identity system. Use HTTPS and an Access policy when making it reachable from Android, and do not reuse the signer admin token. For production multi-device use, replace the shared client token with per-device short-lived sessions. Phase 2 adds the Android detail-page chat UI; Phase 3 adds read-only GitHub diagnostics under the same app/repository allowlist.
