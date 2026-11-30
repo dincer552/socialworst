@@ -1,5 +1,7 @@
+import io
 import json
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import agent
@@ -66,6 +68,14 @@ class RedactionTests(unittest.TestCase):
 
 
 class GithubDiagnosticsTests(unittest.TestCase):
+    def test_decodes_github_job_log_zip_archive(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("0_build.txt", "Gradle task failed\\nCompilation error")
+        decoded = agent.decode_job_logs(buffer.getvalue())
+        self.assertIn("0_build.txt", decoded)
+        self.assertIn("Compilation error", decoded)
+
     @patch.object(agent, "GITHUB_READ_TOKEN", "")
     def test_requires_server_side_read_token(self):
         with self.assertRaises(RuntimeError):
@@ -100,13 +110,17 @@ class GithubDiagnosticsTests(unittest.TestCase):
                 return [{"name": "android.yml", "type": "file"}]
             if path.endswith("/contents/.github/workflows/android.yml?ref=feature/fix"):
                 return {"type": "file", "download_url": "https://raw.example.invalid/android.yml"}
+            if path.endswith("/contents/src/main/java/MainActivity.kt?ref=feature/fix"):
+                return {"type": "file", "download_url": "https://raw.example.invalid/MainActivity.kt"}
             return {}
 
         def request_side_effect(path, **kwargs):
             if "/actions/jobs/77/logs" in path:
-                return b"Build failed\\napi_key=nvapi-abcdefghijklmnopqrstuvwxyz\\nAssertionError"
+                return b"Build failed\\napi_key=nvapi-abcdefghijklmnopqrstuvwxyz\\nsrc/main/java/MainActivity.kt:22: error: unresolved reference"
             if "/contents/.github/workflows/android.yml" in path:
                 return b"name: Android CI\\nsteps: []"
+            if "/contents/src/main/java/MainActivity.kt" in path:
+                return b"package test\\nclass MainActivity"
             raise AssertionError("Unexpected GitHub request: " + path)
 
         github_json_mock.side_effect = json_side_effect
@@ -119,7 +133,8 @@ class GithubDiagnosticsTests(unittest.TestCase):
         self.assertIn("AssertionError", result["jobs"][0]["log_excerpt"])
         self.assertNotIn("nvapi-", result["jobs"][0]["log_excerpt"])
         self.assertEqual(result["files"][0]["path"], ".github/workflows/android.yml")
-        self.assertEqual(github_request_mock.call_count, 2)
+        self.assertIn("src/main/java/MainActivity.kt", [item["path"] for item in result["files"]])
+        self.assertEqual(github_request_mock.call_count, 3)
 
     def test_rejects_unsafe_repository_file_paths(self):
         with patch.object(agent, "GITHUB_READ_TOKEN", "token"), patch.object(agent, "github_json") as json_mock:
