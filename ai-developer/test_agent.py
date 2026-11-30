@@ -130,7 +130,7 @@ class GithubDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result["branch"], "feature/fix")
         self.assertEqual(result["run"]["id"], 1234)
         self.assertEqual(result["jobs"][0]["failed_steps"], ["Run unit tests"])
-        self.assertIn("AssertionError", result["jobs"][0]["log_excerpt"])
+        self.assertIn("unresolved reference", result["jobs"][0]["log_excerpt"])
         self.assertNotIn("nvapi-", result["jobs"][0]["log_excerpt"])
         self.assertEqual(result["files"][0]["path"], ".github/workflows/android.yml")
         self.assertIn("src/main/java/MainActivity.kt", [item["path"] for item in result["files"]])
