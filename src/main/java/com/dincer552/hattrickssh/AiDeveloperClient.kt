@@ -108,8 +108,24 @@ object AiDeveloperClient {
             .put("repository", app.repository)
             .put("messages", messageArray)
         val response = request(context, "/v1/chat", payload)
-        response.optString("reply").takeIf { it.isNotBlank() }
+        val reply = response.optString("reply").takeIf { it.isNotBlank() }
             ?: throw IOException(response.optString("error", "AI yanıtı boş döndü."))
+        val summary = response.optJSONObject("diagnostics_summary")
+        when (response.optString("diagnostics_state")) {
+            "loaded" -> {
+                val runId = summary?.optLong("run_id")?.takeIf { it > 0L }
+                val branch = summary?.optString("branch").orEmpty()
+                val conclusion = summary?.optString("conclusion").orEmpty()
+                val jobs = summary?.optInt("job_count", 0) ?: 0
+                val files = summary?.optInt("file_count", 0) ?: 0
+                "GitHub kanıtı: ${app.repository} • ${branch.ifBlank { "branch bilinmiyor" }} • " +
+                    "${runId?.let { "build #$it" } ?: "workflow bulunamadı"} • " +
+                    "${conclusion.ifBlank { "sonuç bilinmiyor" }} • $jobs job • $files dosya\\n\\n$reply"
+            }
+            "not_configured" ->
+                "UYARI: Sunucuda GitHub salt-okunur erişimi yapılandırılmamış. Bu yanıt gerçek Actions logları ve kaynak dosyalar okunmadan hazırlandı.\\n\\n$reply"
+            else -> reply
+        }
     }
 
     private fun request(context: Context, path: String, payload: JSONObject?): JSONObject {
