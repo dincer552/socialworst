@@ -6,11 +6,13 @@ are implemented here. GitHub access is strictly read-only and repository-allowli
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import secrets
 import threading
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
@@ -207,6 +209,33 @@ def fetch_repository_files(repository: str, branch: str) -> list[dict]:
     return files
 
 
+def decode_job_logs(raw: bytes) -> str:
+    """GitHub's job-log endpoint normally redirects to a ZIP archive."""
+    if raw.startswith(b"PK\\x03\\x04"):
+        chunks: list[str] = []
+        total = 0
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                for info in archive.infolist()[:3]:
+                    if info.is_dir() or not info.filename.lower().endswith((".txt", ".log")):
+                        continue
+                    if info.file_size > MAX_LOG_CHARS * 4:
+                        with archive.open(info) as stream:
+                            data = stream.read(MAX_LOG_CHARS * 4 + 1)
+                    else:
+                        data = archive.read(info)
+                    remaining = MAX_LOG_CHARS - total
+                    if remaining <= 0:
+                        break
+                    text = data[:remaining].decode("utf-8", errors="replace")
+                    chunks.append(f"--- {info.filename} ---\\n{text}")
+                    total += len(text)
+        except (zipfile.BadZipFile, OSError, RuntimeError):
+            raise RuntimeError("GitHub job log ZIP arşivi okunamadı.")
+        return "\\n".join(chunks)[-MAX_LOG_CHARS:]
+    return raw.decode("utf-8", errors="replace")[-MAX_LOG_CHARS:]
+
+
 def fetch_github_diagnostics(repository: str) -> dict:
     """Fetch latest workflow, job/step summaries, failed job logs, and build config."""
     if not GITHUB_READ_TOKEN:
@@ -271,8 +300,8 @@ def fetch_github_diagnostics(repository: str) -> dict:
             try:
                 log = github_request(f"/repos/{repository}/actions/jobs/{job['id']}/logs",
                                      accept="application/vnd.github+json",
-                                     max_bytes=MAX_LOG_CHARS * 4)
-                job["log_excerpt"] = redact_secrets(log.decode("utf-8", errors="replace")[-MAX_LOG_CHARS:])
+                                     max_bytes=MAX_LOG_CHARS * 8)
+                job["log_excerpt"] = redact_secrets(decode_job_logs(log))
             except RuntimeError as error:
                 job["log_error"] = str(error)
             failed_log_count += 1
