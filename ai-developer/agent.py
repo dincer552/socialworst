@@ -165,14 +165,14 @@ def safe_repo_file(repository: str, branch: str, path: str) -> dict | None:
             return None
         # Use the authenticated GitHub API content endpoint rather than the external download_url.
         raw = github_request(f"/repos/{repository}/contents/{encoded_path}?ref={encoded_branch}",
-                             accept="application/vnd.github.raw", max_bytes=MAX_WORKFLOW_FILE_CHARS)
+                             accept="application/vnd.github.raw", max_bytes=MAX_GITHUB_RESPONSE_BYTES)
         text = raw.decode("utf-8", errors="replace")
         return {"path": path, "content": redact_secrets(text[:MAX_WORKFLOW_FILE_CHARS])}
     except RuntimeError:
         return None
 
 
-def fetch_repository_files(repository: str, branch: str) -> list[dict]:
+def fetch_repository_files(repository: str, branch: str, log_texts: list[str] | None = None) -> list[dict]:
     """Read a small allowlist of build/config files; never traverse arbitrary paths."""
     candidates = [
         ".github/workflows",
@@ -187,6 +187,7 @@ def fetch_repository_files(repository: str, branch: str) -> list[dict]:
         "src/main/AndroidManifest.xml",
     ]
     files: list[dict] = []
+    seen_paths: set[str] = set()
     for path in candidates:
         if path == ".github/workflows":
             try:
@@ -200,12 +201,26 @@ def fetch_repository_files(repository: str, branch: str) -> list[dict]:
                 if not isinstance(name, str) or not name.endswith((".yml", ".yaml")):
                     continue
                 item = safe_repo_file(repository, branch, f".github/workflows/{name}")
-                if item:
+                if item and item["path"] not in seen_paths:
                     files.append(item)
+                    seen_paths.add(item["path"])
             continue
         item = safe_repo_file(repository, branch, path)
-        if item:
+        if item and item["path"] not in seen_paths:
             files.append(item)
+            seen_paths.add(item["path"])
+
+    # Fetch only source paths explicitly named in compiler/test error lines.
+    source_pattern = re.compile(r"(?P<path>(?:[A-Za-z0-9_.-]+/)*src/[A-Za-z0-9_./-]+\\.(?:kt|java|xml|py))(?::[0-9]+)?")
+    for log_text in (log_texts or []):
+        for match in source_pattern.finditer(log_text):
+            path = match.group("path")
+            if path in seen_paths or len(seen_paths) >= MAX_WORKFLOW_FILES + len(candidates):
+                continue
+            item = safe_repo_file(repository, branch, path)
+            if item:
+                files.append(item)
+                seen_paths.add(path)
     return files
 
 
@@ -275,6 +290,7 @@ def fetch_github_diagnostics(repository: str) -> dict:
 
     jobs: list[dict] = []
     failed_log_count = 0
+    failed_log_texts: list[str] = []
     for raw_job in raw_jobs[:50]:
         if not isinstance(raw_job, dict):
             continue
@@ -302,12 +318,13 @@ def fetch_github_diagnostics(repository: str) -> dict:
                                      accept="application/vnd.github+json",
                                      max_bytes=MAX_LOG_CHARS * 8)
                 job["log_excerpt"] = redact_secrets(decode_job_logs(log))
+                failed_log_texts.append(job["log_excerpt"])
             except RuntimeError as error:
                 job["log_error"] = str(error)
             failed_log_count += 1
         jobs.append(job)
 
-    files = fetch_repository_files(repository, branch)
+    files = fetch_repository_files(repository, branch, failed_log_texts)
     return {
         "repository": repository,
         "branch": branch,
