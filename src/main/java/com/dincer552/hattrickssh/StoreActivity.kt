@@ -1348,6 +1348,7 @@ private fun StoreAppDetailsDialog(app: StoreAppListing, onDismiss: () -> Unit) {
                 if (!buildLoading && buildStatus == null && buildError == null) {
                     Text("Bu deponun main dalında henüz GitHub Actions build kaydı bulunamadı.", color = StoreMuted, fontSize = 11.sp)
                 }
+                AiDeveloperPanel(app = app)
                 Spacer(Modifier.height(5.dp))
                 Text("Sürüm geçmişi", color = StoreGreen, fontWeight = FontWeight.Bold)
                 if (app.updateHistory.isEmpty()) Text("Henüz sürüm geçmişi bulunamadı.", color = StoreMuted, fontSize = 11.sp)
