@@ -36,6 +36,20 @@ The architecture keeps inference out of the VM:
 
 The existing `cloud-agent/` remains a restricted VM diagnostics agent; it is not silently repurposed as a code-writing agent. The implementation checklist is in [AI_DEVELOPER_PLAN.md](./AI_DEVELOPER_PLAN.md). **Phase 1 gateway and six mocked provider tests, plus the Phase 2 app-detail chat UI and encrypted gateway connection settings, are implemented on `feature/ai-developer-foundation`.** GitHub Actions now runs the Python gateway tests; Android CI/device verification is pending. The gateway has not been deployed to the VM, and no real NVIDIA request has been made.
 
+### AI Developer — next steps
+
+The work is being delivered in this order; see [AI_DEVELOPER_PLAN.md](./AI_DEVELOPER_PLAN.md) for the detailed checklist.
+
+1. **Physical-device UI acceptance:** install a test build and verify chat scrolling, keyboard/IME behavior, small-screen layout, connection settings, and that existing Store install/update flows still work.
+2. **Private gateway deployment:** configure the NVIDIA model/key and a separate AI gateway token on the Azure VM, install the constrained systemd service, verify loopback health, and expose it only through an authenticated HTTPS tunnel/proxy. Do not open the gateway port publicly.
+3. **Live NVIDIA smoke test:** verify authenticated health and one chat request without exposing the provider key to Android or logs.
+4. **GitHub read-only diagnostics:** use a narrowly scoped GitHub App installation token (Contents: read, Actions: read) to fetch the selected app's latest workflow, failed jobs/steps, bounded logs, and relevant source/workflow files. Enforce the app-to-repository allowlist and redact secrets.
+5. **Proposed code changes:** prepare changes on an isolated branch, show the file list and diff, and require explicit approval before commit/PR creation.
+6. **Build/test loop:** run or monitor GitHub Actions for the approved branch; do not automatically retry or publish without user intent.
+7. **Release:** after successful checks, require a separate explicit approval and preserve the existing OIDC signer and catalog release format.
+
+The current CI run does not prove the physical-device UI or live NVIDIA connectivity. No Azure VM configuration, NVIDIA secret, GitHub credential, tunnel route, or production release has been changed as part of this documentation update.
+
 NVIDIA's hosted API Catalog is intended for evaluation/prototyping; model availability and request limits vary by account/model. Configure the NVIDIA key only on the VM. See the [NVIDIA NIM API docs](https://docs.api.nvidia.com/nim/reference/llm-apis).
 
 ## Central signing
