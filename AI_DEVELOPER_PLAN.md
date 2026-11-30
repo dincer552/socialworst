@@ -1,6 +1,6 @@
 # My App Store AI Developer
 
-Status: **Phase 1 implemented on feature branch; VM deployment and live provider test pending**
+Status: **Phase 1 implemented; Phase 2 Android chat panel added on feature branch; CI/device verification pending**
 
 This document is the implementation source of truth for the AI Developer feature. Work is delivered in small, independently testable phases. The Android app remains a lightweight client; inference runs on NVIDIA-hosted NIM endpoints, not on the Azure VM.
 
@@ -60,10 +60,10 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [ ] Configure real VM secrets, verify HTTPS/Access routing, deploy, and perform a live NVIDIA API smoke test. No VM changes have been made in this phase.
 
 ### Phase 2 — Android chat UI
-- [ ] Add the screenshot-matched AI Developer panel to the selected app detail page.
-- [ ] Implement conversation state, loading/error/retry states, quick-action chips, and IME-safe scrolling.
-- [ ] Add a dedicated secure connection configuration flow for the gateway. Do not place the NVIDIA key on Android.
-- [ ] Add UI/client tests and verify the existing store flows remain unchanged.
+- [x] Add the screenshot-matched AI Developer panel to the selected app detail page.
+- [x] Implement per-app in-memory conversation state, loading/error states, and quick-action chips. IME behavior still needs device verification.
+- [x] Add a dedicated HTTPS gateway URL/token configuration flow using Android Keystore encryption. Do not place the NVIDIA key on Android.
+- [ ] Add UI/client tests, verify keyboard/IME behavior on device, and confirm existing store flows remain unchanged.
 
 ### Phase 3 — GitHub read-only diagnostics
 - [ ] Bind an app session to its catalog repository.
@@ -114,4 +114,5 @@ References:
 ## Change log
 
 - 2026-11-30: Phase 0 repository review and plan completed.
-- 2026-11-30: Phase 1 gateway, repository allowlist, bounded chat proxy, systemd unit, configuration example, and mocked tests added on `feature/ai-developer-foundation`. Six local unit tests passed. No VM deployment or live NVIDIA request was performed.
+- 2026-11-30: Phase 1 gateway, repository allowlist, bounded chat proxy, systemd unit, configuration example, and mocked tests added on `feature/ai-developer-foundation`. Six tests passed in CI. No VM deployment or live NVIDIA request was performed.
+- 2026-11-30: Phase 2 AI Developer chat panel, app-scoped request client, and Android Keystore-backed gateway credential settings added. Android CI verification and device keyboard/layout acceptance are pending.
