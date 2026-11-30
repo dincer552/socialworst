@@ -69,14 +69,18 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [ ] Verify the new debug artifact upload in GitHub Actions and install it on the physical device.
 
 ### Phase 3 — GitHub read-only diagnostics
-- [ ] Define a server-side GitHub credential strategy (prefer GitHub App installation tokens with Contents: read and Actions: read; never put credentials in the APK).
-- [ ] Bind an app session to its catalog app ID and exact owner/repository allowlist.
-- [ ] Retrieve latest Actions run, jobs, failed steps, and bounded job logs.
-- [ ] Read only relevant source files and workflow definitions from the selected repository.
-- [ ] Redact tokens/secrets and cap file/log sizes before model context is assembled.
-- [ ] Send bounded evidence to the model and include workflow run links and repository file paths in its answer.
-- [ ] Add mocked tests for repository isolation, unauthorized access, failed workflows, truncated logs, and secret redaction.
-- [ ] Keep all GitHub operations read-only; do not create branches, commits, PRs, dispatch workflows, or releases in this phase.
+- [x] Add a server-side `GITHUB_READ_TOKEN` setting for a GitHub App installation token; require only Contents: read and Actions: read. Automatic token renewal remains future hardening.
+- [x] Bind the request app ID to the exact server-side catalog repository allowlist; reject repository substitution.
+- [x] Retrieve the latest Actions run, branch, jobs, step conclusions, and failed-job log archives.
+- [x] Decode GitHub's ZIP job-log response and bound the extracted log text.
+- [x] Read workflow YAML and a fixed allowlist of common build configuration files.
+- [x] Extract safe source-file paths referenced by compiler errors and read only those files.
+- [x] Redact common API keys, GitHub tokens, bearer tokens, passwords, and secrets before model context is assembled.
+- [x] Send bounded GitHub evidence to NVIDIA and return a diagnostics summary to Android.
+- [x] Add an authenticated `/v1/diagnostics?app_id=...` read-only endpoint.
+- [ ] Run the new mocked diagnostics tests and Android CI; verify workflow artifact upload.
+- [ ] Configure a GitHub App installation token on the VM and verify real diagnostics against a test repository.
+- [x] Keep all GitHub operations read-only; no branch creation, commits, PRs, workflow dispatch, releases, or signer access.
 
 ### Phase 4 — proposed code changes
 - [ ] Generate patch files in an isolated workspace/branch.
@@ -124,3 +128,4 @@ References:
 - 2026-11-30: Phase 2 AI Developer chat panel, app-scoped request client, and Android Keystore-backed gateway credential settings added. GitHub Actions run [46497872492](https://github.com/dincer552/socialworst/actions/runs/46497872492) passed the Python gateway checks, Android unit tests, and unsigned release APK build. Physical-device keyboard/layout acceptance remains pending.
 - 2026-11-30: Next sequence recorded: device UI acceptance; private VM gateway deployment and HTTPS/NVIDIA smoke test; then Phase 3 GitHub read-only diagnostics.
 - 2026-11-30: Added a pull-request-only debug APK build and artifact upload (14-day retention) for safe physical-device testing. CI verification of this new workflow step is pending.
+- 2026-11-30: Implemented the Phase 3 read-only GitHub diagnostics foundation on the feature branch: allowlisted app/repository binding, latest Actions run/jobs/failed steps, bounded ZIP log extraction, workflow/build-file reads, compiler-error source-file reads, secret redaction, `/v1/diagnostics`, and evidence injection into NVIDIA chat. Added mocked tests; CI and real VM token validation are pending. No GitHub write capability was added.
