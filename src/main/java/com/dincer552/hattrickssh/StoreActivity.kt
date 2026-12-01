@@ -1271,7 +1271,10 @@ private fun StoreAppDetailsDialog(app: StoreAppListing, onDismiss: () -> Unit) {
         buildError = null
         try {
             do {
-                val latest = GithubBuildStatusClient.fetchLatest(app.repository)
+                if (!AiDeveloperSettings.isConfigured(context)) {
+                    throw IllegalStateException("GitHub build bilgisi için AI bağlantısı Ayarlar bölümünden yapılandırılmalı.")
+                }
+                val latest = AiDeveloperClient.fetchBuildStatus(context, app)
                 buildStatus = latest
                 if (latest?.isActive == true) {
                     delay(12_000)
@@ -1304,7 +1307,7 @@ private fun StoreAppDetailsDialog(app: StoreAppListing, onDismiss: () -> Unit) {
                 Text("Güncel sürüm: ${app.release?.versionName ?: "Bilinmiyor"}", fontSize = 11.sp)
                 Spacer(Modifier.height(5.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("GitHub build durumu", color = StoreGreen, fontWeight = FontWeight.Bold)
+                    Text("GitHub build durumu · Güvenli bağlantı", color = StoreGreen, fontWeight = FontWeight.Bold)
                     TextButton(onClick = { refreshBuild++ }, enabled = !buildLoading) {
                         Text("YENİLE", fontSize = 10.sp)
                     }
