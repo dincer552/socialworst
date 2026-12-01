@@ -1,6 +1,6 @@
 # My App Store AI Developer
 
-Status: **Phase 1 gateway and Phase 3 read-only diagnostics code implemented; Phase 2 Android chat panel CI passed; VM deployment and live NVIDIA/GitHub smoke tests pending; device acceptance pending**
+Status: **Phases 1–3 implementation is in place on the working branch; gateway now supports automatic GitHub App token refresh, all five catalog apps are repository-scoped, and Android build-status reads use the authenticated gateway. CI is running for the latest changes. VM deployment, GitHub App credentials/HTTPS route, live NVIDIA/GitHub smoke tests, and physical-device acceptance remain pending.**
 
 This document is the implementation source of truth for the AI Developer feature. Work is delivered in small, independently testable phases. The Android app remains a lightweight client; inference runs on NVIDIA-hosted NIM endpoints, not on the Azure VM.
 
@@ -57,19 +57,22 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [x] Enforce a server-side bearer token, request-size limits, message validation, fixed provider URL, timeouts, and bounded responses.
 - [x] Add automated tests with a mocked NVIDIA endpoint; tests do not require a real API key or network.
 - [x] Add deployment instructions and a constrained systemd unit.
-- [ ] Configure real VM secrets, verify HTTPS/Access routing, deploy, and perform a live NVIDIA API smoke test. No VM configuration has been changed. A guarded status/install workflow is prepared in [VM-KONTROL PR #1](https://github.com/dincer552/VM-KONTROL/pull/1); it must be merged and manually run after `/etc/ai-developer/agent.env` is configured securely.
+- [ ] Configure `/etc/ai-developer/agent.env` and the GitHub App PEM on the VM, verify HTTPS/Access routing, deploy, and perform a live NVIDIA API smoke test. The guarded VM status/install workflow is prepared in [VM-KONTROL](https://github.com/dincer552/VM-KONTROL); the VM itself has not yet been changed for this gateway.
 
 ### Phase 2 — Android chat UI
 - [x] Add the screenshot-matched AI Developer panel to the selected app detail page.
 - [x] Implement per-app in-memory conversation state, loading/error states, and quick-action chips. IME behavior still needs device verification.
 - [x] Add a dedicated HTTPS gateway URL/token configuration flow using Android Keystore encryption. Do not place the NVIDIA key on Android.
+- [x] Keep chat context scoped to the selected catalog app and its exact repository; the selected app ID determines the server-side repository allowlist entry.
+- [x] Route the app-detail GitHub build card through the authenticated AI gateway instead of direct unauthenticated Android-to-GitHub API requests.
 - [x] Run the existing Android unit-test task and unsigned release APK build in GitHub Actions; both passed on 2026-11-30.
 - [ ] Add focused AI client/UI tests, verify keyboard/IME behavior on a physical device, and confirm existing store flows remain unchanged.
 - [x] Add a PR-only `assembleDebug` + artifact-upload workflow so the `.debug` package can be installed alongside the production Store without replacing it.
 - [ ] Verify the new debug artifact upload in GitHub Actions and install it on the physical device.
 
 ### Phase 3 — GitHub read-only diagnostics
-- [x] Add a server-side `GITHUB_READ_TOKEN` setting for a GitHub App installation token; require only Contents: read and Actions: read. Automatic token renewal remains future hardening.
+- [x] Add GitHub App authentication using an RSA private key stored only on the VM; mint installation tokens and refresh them automatically before expiry. A static fine-grained `GITHUB_READ_TOKEN` remains an optional fallback.
+- [x] Require the GitHub App to be installed only on the catalog repositories with Metadata: read, Contents: read, and Actions: read permissions.
 - [x] Bind the request app ID to the exact server-side catalog repository allowlist; reject repository substitution.
 - [x] Retrieve the latest Actions run, branch, jobs, step conclusions, and failed-job log archives.
 - [x] Decode GitHub's ZIP job-log response and bound the extracted log text.
@@ -79,7 +82,7 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [x] Send bounded GitHub evidence to NVIDIA and return a diagnostics summary to Android.
 - [x] Add an authenticated `/v1/diagnostics?app_id=...` read-only endpoint.
 - [x] Run the mocked diagnostics tests and Android CI; verify workflow artifact upload (GitHub Actions run #370 passed, including the debug APK artifact upload).
-- [ ] Configure a GitHub App installation token on the VM and verify real diagnostics against a test repository. VM-KONTROL PR #1 validates token presence without printing its value.
+- [ ] Configure the GitHub App ID, installation ID and root-owned PEM on the VM; verify live diagnostics against one catalog repository, then the remaining apps. VM-KONTROL status/install operations report readiness without printing secrets.
 - [x] Keep all GitHub operations read-only; no branch creation, commits, PRs, workflow dispatch, releases, or signer access.
 
 ### Phase 4 — proposed code changes
@@ -106,11 +109,14 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 ## Current repository baseline
 
 - `StoreActivity.kt` builds the app list and opens `StoreAppDetailsDialog`; this is the UI integration point.
-- `GithubBuildStatusClient.kt` reads the latest `main` Actions run and job/failed-step summaries, but it does not retrieve full job logs.
+- App-detail build status now calls the authenticated `/v1/diagnostics` endpoint through `AiDeveloperClient`; the old direct, unauthenticated `GithubBuildStatusClient` is no longer used by the detail page.
 - `cloud-agent/agent.py` currently calls the OpenAI Responses API and only proposes fixed VM diagnostics actions. Keep its existing behavior intact.
-- `ai-developer/agent.py` is the new Phase 1 chat-only NVIDIA gateway. It binds app IDs to exact repository names and cannot call GitHub or execute commands.
+- `ai-developer/agent.py` is the NVIDIA gateway with app-scoped, read-only GitHub diagnostics. It mints/refreshes GitHub App installation tokens when App credentials are configured. It still cannot write repositories, dispatch builds, execute arbitrary shell commands, or access the signing service.
 - `signing-service/` is the central APK signer. Preserve its package/key/OIDC boundaries.
 - `build-apk.yml` runs unit tests, builds, and signs/publishes only from `main`; feature branches and pull requests do not publish a release.
+
+
+- 2026-12-01: Expanded the GitHub gateway to support automatic GitHub App installation-token creation and refresh (PEM stays on the VM), clarified rate-limit errors, and updated the VM-KONTROL installer to deploy from socialworst/main. The app-detail build status now uses the authenticated AI gateway instead of anonymous GitHub API calls. The configured allowlist contains all five current Store apps. Latest CI and VM live setup are pending.
 
 ## NVIDIA API notes
 
