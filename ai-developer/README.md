@@ -30,7 +30,16 @@ Tests mock NVIDIA and do not need an API key or network access.
 
 ## Configuration
 
-Copy `.env.example` to `/etc/ai-developer/agent.env` on the VM and replace placeholders. Generate a long random `AI_DEVELOPER_TOKEN` on the VM; do not commit it or package it in the APK. `NVIDIA_MODEL` must be a model available to the NVIDIA account. `AI_DEVELOPER_ALLOWED_REPOSITORIES` is a comma-separated list of `app-id=owner/repo` entries and must match the catalog. For GitHub diagnostics, set `GITHUB_READ_TOKEN` to a GitHub App installation token restricted to the catalog repositories with only **Contents: read** and **Actions: read** permissions. Installation tokens are short-lived (typically about one hour); this phase accepts the refreshed token through the environment but does not yet implement automatic GitHub App token renewal. Never use a broad personal access token for production.
+Copy `.env.example` to `/etc/ai-developer/agent.env` on the VM and replace placeholders. Generate a long random `AI_DEVELOPER_TOKEN` on the VM; do not commit it or package it in the APK. `NVIDIA_MODEL` must be a model available to the NVIDIA account. `AI_DEVELOPER_ALLOWED_REPOSITORIES` is a comma-separated list of `app-id=owner/repo` entries and must match the catalog. For GitHub diagnostics, the preferred configuration is a GitHub App installed only on the repositories in `AI_DEVELOPER_ALLOWED_REPOSITORIES`, with **Metadata: read**, **Contents: read**, and **Actions: read** permissions. Set `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY_FILE`; keep the PEM at `/etc/ai-developer/github-app.pem`, owned by `root:ai-developer`, mode `0640`. The gateway creates and refreshes installation tokens automatically using OpenSSL and keeps them only in memory. `GITHUB_READ_TOKEN` is an optional static-token fallback. Never use a broad personal access token for production.
+
+The current catalog allowlist is:
+- `my-app-store=dincer552/socialworst`
+- `dyssh=dincer552/dyssh`
+- `instaviewer=dincer552/instaviewer`
+- `tv-remote=dincer552/tv-apk`
+- `testpak2=dincer552/fasterfast`
+
+The detail-page build status uses the authenticated `/v1/diagnostics` gateway endpoint. Android no longer calls the unauthenticated GitHub API directly, avoiding the public unauthenticated rate limit that caused HTTP 403 on the Store details page.
 
 The Android client stores its gateway connection credential using Android Keystore-backed encryption. The NVIDIA API key is never sent to Android.
 
