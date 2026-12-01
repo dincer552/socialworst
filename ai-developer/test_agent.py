@@ -195,5 +195,34 @@ class ProviderRequestTests(unittest.TestCase):
         self.assertIn('"id": 1234', body["messages"][0]["content"])
 
 
+
+class GitHubAppTokenTests(unittest.TestCase):
+    def test_installation_token_is_cached_and_refreshed_near_expiry(self):
+        import time
+
+        future = time.time() + 3600
+        with patch.object(agent, "github_app_configured", return_value=True), \
+             patch.object(agent, "_create_github_installation_token", return_value=("fresh-token", future)) as create_token, \
+             patch.object(agent, "GITHUB_TOKEN_CACHE", ""), \
+             patch.object(agent, "GITHUB_TOKEN_EXPIRES_AT", 0.0):
+            self.assertEqual(agent.get_github_read_token(), "fresh-token")
+            self.assertEqual(agent.get_github_read_token(), "fresh-token")
+            create_token.assert_called_once()
+
+    def test_all_current_store_apps_have_individual_repository_scope(self):
+        raw = (
+            "my-app-store=dincer552/socialworst,"
+            "dyssh=dincer552/dyssh,"
+            "instaviewer=dincer552/instaviewer,"
+            "tv-remote=dincer552/tv-apk,"
+            "testpak2=dincer552/fasterfast"
+        )
+        self.assertEqual(len(agent.load_allowed_repositories(raw)), 5)
+        self.assertEqual(
+            agent.load_allowed_repositories(raw)["instaviewer"],
+            "dincer552/instaviewer"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
