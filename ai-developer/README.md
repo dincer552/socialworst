@@ -14,6 +14,12 @@ A small Python standard-library service for My App Store's app-scoped AI chat. M
 - GitHub evidence is secret-redacted and treated as untrusted model input.
 - No shell execution, repository writes, commits, pushes, PRs, builds, or releases.
 
+## NVIDIA model
+
+The initial recommended model is `nvidia/nemotron-3.5-super-vl-120b-a12b`. NVIDIA lists it as a free API endpoint and describes it for agentic, coding, tool-calling, and multimodal workloads. It is an early-access model, so availability and rate limits may change. The model ID remains configurable through `NVIDIA_MODEL`; the VM does not download or host model weights.
+
+- [NVIDIA model page and API example](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/deploy)
+
 ## Local test
 
 ```bash
@@ -34,7 +40,7 @@ The Android client stores its gateway connection credential using Android Keysto
 export AI_DEVELOPER_TOKEN='replace-me'
 export AI_DEVELOPER_ALLOWED_REPOSITORIES='tv-remote=dincer552/tv-apk'
 export NVIDIA_API_KEY='your-key'
-export NVIDIA_MODEL='meta/llama-3.3-70b-instruct'
+export NVIDIA_MODEL='nvidia/nemotron-3.5-super-vl-120b-a12b'
 python3 agent.py
 ```
 
@@ -89,12 +95,12 @@ The systemd unit applies a 256 MiB memory cap and 50% CPU quota as initial guard
 
 This is a personal V1 gateway token, not a full user-identity system. Use HTTPS and an Access policy when making it reachable from Android, and do not reuse the signer admin token. For production multi-device use, replace the shared client token with per-device short-lived sessions.
 
-Phase 2 adds the Android detail-page chat UI and Android Keystore-backed gateway credential settings. The Python gateway tests, Android unit tests, and unsigned release APK build passed in GitHub Actions run [46497872492](https://github.com/dincer552/socialworst/actions/runs/46497872492). Physical-device UI acceptance is still required.
+Phase 2 adds the Android detail-page chat UI and Android Keystore-backed gateway connection settings. The Python gateway tests, Android unit tests, and unsigned release APK build passed in GitHub Actions run [46497872492](https://github.com/dincer552/socialworst/actions/runs/46497872492). Physical-device UI acceptance is still required.
 
 ### Next operational steps
 
 1. Install a test build on a physical Android device and verify the app detail panel, scrolling, keyboard behavior, and existing Store flows.
-2. On the Azure VM, create the dedicated service user, protected environment file, and systemd service. Configure `AI_DEVELOPER_TOKEN`, `NVIDIA_API_KEY`, a model ID available to the NVIDIA account, and the exact app-to-repository allowlist. Never commit real values.
+2. On the Azure VM, create the dedicated service user, protected environment file, and systemd service. Configure `AI_DEVELOPER_TOKEN`, `NVIDIA_API_KEY`, the recommended NVIDIA model ID, and the exact app-to-repository allowlist. Never commit real values.
 3. Start the gateway bound to `127.0.0.1:8766`; verify `/health` locally with the bearer token.
 4. Add a private HTTPS tunnel/proxy route with an Access policy. Do not open TCP 8766 in the Azure NSG or expose it directly to the Internet.
 5. From a trusted client, verify `/health` and one `/v1/chat` request over HTTPS. Confirm provider keys do not appear in Android, request logs, or error messages.
