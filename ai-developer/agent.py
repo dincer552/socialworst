@@ -11,8 +11,12 @@ import json
 import os
 import re
 import secrets
+import subprocess
 import threading
+import time
 import zipfile
+from datetime import datetime
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlparse
@@ -25,6 +29,14 @@ NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "").strip()
 NVIDIA_MODEL = os.environ.get("NVIDIA_MODEL", "").strip()
 ACCESS_TOKEN = os.environ.get("AI_DEVELOPER_TOKEN", "").strip()
 GITHUB_READ_TOKEN = os.environ.get("GITHUB_READ_TOKEN", "").strip()
+GITHUB_APP_ID = os.environ.get("GITHUB_APP_ID", "").strip()
+GITHUB_APP_INSTALLATION_ID = os.environ.get("GITHUB_APP_INSTALLATION_ID", "").strip()
+GITHUB_APP_PRIVATE_KEY_FILE = os.environ.get(
+    "GITHUB_APP_PRIVATE_KEY_FILE", "/etc/ai-developer/github-app.pem"
+).strip()
+GITHUB_TOKEN_LOCK = threading.Lock()
+GITHUB_TOKEN_CACHE = ""
+GITHUB_TOKEN_EXPIRES_AT = 0.0
 GITHUB_API_BASE_URL = "https://api.github.com"
 ALLOWED_REPOSITORIES_RAW = os.environ.get("AI_DEVELOPER_ALLOWED_REPOSITORIES", "")
 MAX_BODY_BYTES = 32_768
@@ -115,18 +127,113 @@ def redact_secrets(value: str) -> str:
     return result
 
 
+def github_app_configured() -> bool:
+    values = (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY_FILE)
+    return all(values)
+
+
+def github_read_configured() -> bool:
+    return github_app_configured() or bool(GITHUB_READ_TOKEN)
+
+
+def _b64url(value: bytes) -> str:
+    import base64
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def _github_app_jwt() -> str:
+    if not github_app_configured():
+        raise RuntimeError("GitHub App kimlik bilgileri eksik.")
+    key_path = Path(GITHUB_APP_PRIVATE_KEY_FILE)
+    try:
+        key_stat = key_path.stat()
+    except OSError as error:
+        raise RuntimeError("GitHub App private key dosyası VM'de bulunamadı.") from error
+    if not key_path.is_absolute() or key_stat.st_uid != 0 or (key_stat.st_mode & 0o007):
+        raise RuntimeError("GitHub App private key root sahibi olmalı ve diğer kullanıcılara kapalı olmalı.")
+    now = int(time.time())
+    header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    payload = _b64url(json.dumps({
+        "iat": now - 60,
+        "exp": now + 540,
+        "iss": GITHUB_APP_ID,
+    }, separators=(",", ":")).encode())
+    signing_input = f"{header}.{payload}"
+    try:
+        signed = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", str(key_path)],
+            input=signing_input.encode("ascii"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("GitHub App JWT imzalanamadı; OpenSSL ve private key ayarını kontrol edin.") from error
+    return f"{signing_input}.{_b64url(signed)}"
+
+
+def _create_github_installation_token() -> tuple[str, float]:
+    jwt = _github_app_jwt()
+    endpoint = f"{GITHUB_API_BASE_URL}/app/installations/{GITHUB_APP_INSTALLATION_ID}/access_tokens"
+    request = Request(
+        endpoint,
+        data=b"{}",
+        headers={
+            "Authorization": f"Bearer {jwt}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "MyAppStore-AI-Developer/0.3",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=GITHUB_TIMEOUT_SECONDS) as response:
+            payload = json.loads(response.read(32_768).decode("utf-8"))
+    except HTTPError as error:
+        raise RuntimeError(f"GitHub App installation token üretilemedi (HTTP {error.code}); App kurulumunu ve izinlerini kontrol edin.") from error
+    except (URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
+        raise RuntimeError("GitHub App installation token isteği başarısız oldu.") from error
+    token = payload.get("token")
+    expires_at = payload.get("expires_at")
+    if not isinstance(token, str) or not token or not isinstance(expires_at, str):
+        raise RuntimeError("GitHub App geçerli installation token döndürmedi.")
+    try:
+        expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00")).timestamp()
+    except ValueError as error:
+        raise RuntimeError("GitHub App token son kullanma tarihi okunamadı.") from error
+    return token, expiry
+
+
+def get_github_read_token(force_refresh: bool = False) -> str:
+    global GITHUB_TOKEN_CACHE, GITHUB_TOKEN_EXPIRES_AT
+    if not github_app_configured():
+        if not GITHUB_READ_TOKEN:
+            raise RuntimeError("GitHub salt-okunur erişimi VM'de yapılandırılmamış.")
+        return GITHUB_READ_TOKEN
+    with GITHUB_TOKEN_LOCK:
+        if not force_refresh and GITHUB_TOKEN_CACHE and GITHUB_TOKEN_EXPIRES_AT > time.time() + 300:
+            return GITHUB_TOKEN_CACHE
+        token, expiry = _create_github_installation_token()
+        GITHUB_TOKEN_CACHE = token
+        GITHUB_TOKEN_EXPIRES_AT = expiry
+        return token
+
+
 def github_request(path: str, *, accept: str = "application/vnd.github+json", max_bytes: int = MAX_GITHUB_RESPONSE_BYTES) -> bytes:
-    if not GITHUB_READ_TOKEN:
-        raise RuntimeError("GitHub salt-okunur erişim anahtarı sunucuda yapılandırılmamış.")
+    if not github_read_configured():
+        raise RuntimeError("GitHub salt-okunur erişimi VM'de yapılandırılmamış.")
     if not path.startswith("/") or ".." in path:
         raise ValueError("GitHub API yolu geçersiz.")
+    token = get_github_read_token()
     request = Request(
         f"{GITHUB_API_BASE_URL}{path}",
         headers={
-            "Authorization": f"Bearer {GITHUB_READ_TOKEN}",
+            "Authorization": f"Bearer {token}",
             "Accept": accept,
             "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "MyAppStore-AI-Developer/0.2",
+            "User-Agent": "MyAppStore-AI-Developer/0.3",
         },
         method="GET",
     )
@@ -134,11 +241,42 @@ def github_request(path: str, *, accept: str = "application/vnd.github+json", ma
         with urlopen(request, timeout=GITHUB_TIMEOUT_SECONDS) as response:
             raw = response.read(max_bytes + 1)
     except HTTPError as error:
-        if error.code in (401, 403):
-            raise RuntimeError(f"GitHub salt-okunur erişimi reddedildi (HTTP {error.code}); token yetkisini veya süresini kontrol edin.") from error
-        if error.code == 404:
+        if error.code == 401 and github_app_configured():
+            # A revoked/expired cached installation token is refreshed once.
+            token = get_github_read_token(force_refresh=True)
+            retry = Request(
+                f"{GITHUB_API_BASE_URL}{path}",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": accept,
+                    "X-GitHub-Api-Version": "2022-11-28",
+                    "User-Agent": "MyAppStore-AI-Developer/0.3",
+                },
+                method="GET",
+            )
+            try:
+                with urlopen(retry, timeout=GITHUB_TIMEOUT_SECONDS) as response:
+                    raw = response.read(max_bytes + 1)
+            except HTTPError as retry_error:
+                raise RuntimeError(f"GitHub erişimi reddedildi (HTTP {retry_error.code}); App izinlerini kontrol edin.") from retry_error
+        elif error.code == 403:
+            remaining = error.headers.get("X-RateLimit-Remaining", "")
+            retry_after = error.headers.get("Retry-After", "")
+            if remaining == "0":
+                reset = error.headers.get("X-RateLimit-Reset", "")
+                wait = ""
+                if reset.isdigit():
+                    wait = f" Yaklaşık {max(0, int(reset) - int(time.time()))} saniye sonra tekrar deneyin."
+                raise RuntimeError("GitHub API istek sınırına ulaşıldı." + wait) from error
+            if retry_after.isdigit():
+                raise RuntimeError(f"GitHub geçici olarak istekleri sınırladı. {retry_after} saniye sonra yeniden deneyin.") from error
+            raise RuntimeError("GitHub erişimi reddedildi (HTTP 403); App kurulum kapsamını ve Contents/Actions okuma izinlerini kontrol edin.") from error
+        elif error.code == 401:
+            raise RuntimeError("GitHub kimlik doğrulaması başarısız (HTTP 401); App kurulumunu kontrol edin.") from error
+        elif error.code == 404:
             raise RuntimeError("GitHub deposu, Actions kaydı veya dosya bulunamadı (HTTP 404).") from error
-        raise RuntimeError(f"GitHub API HTTP {error.code} yanıtı verdi.") from error
+        else:
+            raise RuntimeError(f"GitHub API HTTP {error.code} yanıtı verdi.") from error
     except (URLError, TimeoutError) as error:
         raise RuntimeError("GitHub API bağlantısı kurulamadı veya zaman aşımına uğradı.") from error
     if len(raw) > max_bytes:
@@ -463,7 +601,7 @@ class Handler(BaseHTTPRequestHandler):
                 "phase": 3,
                 "provider": "nvidia-nim",
                 "provider_configured": bool(NVIDIA_API_KEY and NVIDIA_MODEL),
-                "github_read_configured": bool(GITHUB_READ_TOKEN),
+                "github_read_configured": github_read_configured(),
                 "model": NVIDIA_MODEL or None,
                 "allowed_app_count": len(ALLOWED_REPOSITORIES),
             })
@@ -488,7 +626,7 @@ class Handler(BaseHTTPRequestHandler):
             return json_response(self, 404, {"error": "not_found"})
         try:
             app_id, app_name, repository, messages = validate_chat_payload(self.read_json())
-            diagnostics = fetch_github_diagnostics(repository) if GITHUB_READ_TOKEN else None
+            diagnostics = fetch_github_diagnostics(repository) if github_read_configured() else None
             result = call_nvidia(app_name, repository, messages, diagnostics)
             return json_response(self, 200, {
                 "ok": True,
@@ -526,7 +664,7 @@ def main() -> None:
     server.daemon_threads = True
     print(
         f"AI Developer gateway listening on {HOST}:{PORT}; provider=nvidia-nim; "
-        f"model_configured={bool(NVIDIA_MODEL)}; github_read_configured={bool(GITHUB_READ_TOKEN)}; "
+        f"model_configured={bool(NVIDIA_MODEL)}; github_read_configured={github_read_configured()}; "
         f"app_count={len(ALLOWED_REPOSITORIES)}",
         flush=True,
     )
