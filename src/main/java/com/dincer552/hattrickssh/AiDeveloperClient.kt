@@ -128,6 +128,40 @@ object AiDeveloperClient {
         }
     }
 
+
+    suspend fun fetchBuildStatus(context: Context, app: StoreAppListing): GithubBuildStatus? =
+        withContext(Dispatchers.IO) {
+            val response = request(context, "/v1/diagnostics?app_id=${android.net.Uri.encode(app.id)}", null)
+            val diagnostics = response.optJSONObject("diagnostics")
+                ?: throw IOException("GitHub tanılama yanıtı eksik.")
+            if (!diagnostics.optBoolean("has_workflow_run")) return@withContext null
+            val run = diagnostics.optJSONObject("run")
+                ?: throw IOException("GitHub son build kaydı okunamadı.")
+            val jobsJson = diagnostics.optJSONArray("jobs") ?: JSONArray()
+            val jobs = (0 until jobsJson.length()).mapNotNull { index ->
+                val job = jobsJson.optJSONObject(index) ?: return@mapNotNull null
+                val failed = job.optJSONArray("failed_steps") ?: JSONArray()
+                GithubBuildJob(
+                    name = job.optString("name", "Build job"),
+                    conclusion = job.optString("conclusion").takeUnless { it.isBlank() || it == "null" },
+                    failedSteps = (0 until failed.length()).map { failed.optString(it) }.filter { it.isNotBlank() }
+                )
+            }
+            GithubBuildStatus(
+                id = run.optLong("id"),
+                workflowName = run.optString("name", "GitHub Actions"),
+                displayTitle = run.optString("display_title", "Build"),
+                branch = diagnostics.optString("branch", "main"),
+                event = run.optString("event", ""),
+                status = run.optString("status", "completed"),
+                conclusion = run.optString("conclusion").takeUnless { it.isBlank() || it == "null" },
+                htmlUrl = run.optString("html_url"),
+                createdAt = run.optString("created_at"),
+                updatedAt = run.optString("updated_at"),
+                jobs = jobs
+            )
+        }
+
     private fun request(context: Context, path: String, payload: JSONObject?): JSONObject {
         val baseUrl = AiDeveloperSettings.baseUrl(context)
         val token = AiDeveloperSettings.accessToken(context)
