@@ -129,7 +129,7 @@ def redact_secrets(value: str) -> str:
 
 def github_app_configured() -> bool:
     values = (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY_FILE)
-    return all(values)
+    return all(values) and Path(GITHUB_APP_PRIVATE_KEY_FILE).is_file()
 
 
 def github_read_configured() -> bool:
@@ -149,7 +149,7 @@ def _github_app_jwt() -> str:
         key_stat = key_path.stat()
     except OSError as error:
         raise RuntimeError("GitHub App private key dosyası VM'de bulunamadı.") from error
-    if not key_path.is_absolute() or key_stat.st_uid != 0 or (key_stat.st_mode & 0o007):
+    if not key_path.is_absolute() or key_stat.st_uid != 0 or (key_stat.st_mode & 0o027):
         raise RuntimeError("GitHub App private key root sahibi olmalı ve diğer kullanıcılara kapalı olmalı.")
     now = int(time.time())
     header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
