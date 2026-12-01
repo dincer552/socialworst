@@ -1,6 +1,6 @@
 # My App Store AI Developer
 
-Status: **Phase 1 implemented; Phase 2 Android chat panel implemented and CI passed; device acceptance pending**
+Status: **Phase 1 gateway and Phase 3 read-only diagnostics code implemented; Phase 2 Android chat panel CI passed; VM deployment and live NVIDIA/GitHub smoke tests pending; device acceptance pending**
 
 This document is the implementation source of truth for the AI Developer feature. Work is delivered in small, independently testable phases. The Android app remains a lightweight client; inference runs on NVIDIA-hosted NIM endpoints, not on the Azure VM.
 
@@ -57,7 +57,7 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [x] Enforce a server-side bearer token, request-size limits, message validation, fixed provider URL, timeouts, and bounded responses.
 - [x] Add automated tests with a mocked NVIDIA endpoint; tests do not require a real API key or network.
 - [x] Add deployment instructions and a constrained systemd unit.
-- [ ] Configure real VM secrets, verify HTTPS/Access routing, deploy, and perform a live NVIDIA API smoke test. No VM changes have been made in this phase.
+- [ ] Configure real VM secrets, verify HTTPS/Access routing, deploy, and perform a live NVIDIA API smoke test. No VM configuration has been changed. A guarded status/install workflow is prepared in [VM-KONTROL PR #1](https://github.com/dincer552/VM-KONTROL/pull/1); it must be merged and manually run after `/etc/ai-developer/agent.env` is configured securely.
 
 ### Phase 2 — Android chat UI
 - [x] Add the screenshot-matched AI Developer panel to the selected app detail page.
@@ -78,8 +78,8 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [x] Redact common API keys, GitHub tokens, bearer tokens, passwords, and secrets before model context is assembled.
 - [x] Send bounded GitHub evidence to NVIDIA and return a diagnostics summary to Android.
 - [x] Add an authenticated `/v1/diagnostics?app_id=...` read-only endpoint.
-- [ ] Run the new mocked diagnostics tests and Android CI; verify workflow artifact upload.
-- [ ] Configure a GitHub App installation token on the VM and verify real diagnostics against a test repository.
+- [x] Run the mocked diagnostics tests and Android CI; verify workflow artifact upload (GitHub Actions run #370 passed, including the debug APK artifact upload).
+- [ ] Configure a GitHub App installation token on the VM and verify real diagnostics against a test repository. VM-KONTROL PR #1 validates token presence without printing its value.
 - [x] Keep all GitHub operations read-only; no branch creation, commits, PRs, workflow dispatch, releases, or signer access.
 
 ### Phase 4 — proposed code changes
@@ -129,3 +129,5 @@ References:
 - 2026-11-30: Next sequence recorded: device UI acceptance; private VM gateway deployment and HTTPS/NVIDIA smoke test; then Phase 3 GitHub read-only diagnostics.
 - 2026-11-30: Added a pull-request-only debug APK build and artifact upload (14-day retention) for safe physical-device testing. CI verification of this new workflow step is pending.
 - 2026-11-30: Implemented the Phase 3 read-only GitHub diagnostics foundation on the feature branch: allowlisted app/repository binding, latest Actions run/jobs/failed steps, bounded ZIP log extraction, workflow/build-file reads, compiler-error source-file reads, secret redaction, `/v1/diagnostics`, and evidence injection into NVIDIA chat. Added mocked tests; CI and real VM token validation are pending. No GitHub write capability was added.
+
+- 2026-12-01: Verified socialworst feature-branch GitHub Actions run #370 succeeded: gateway/diagnostics tests, Android unit tests, debug APK build and upload, and unsigned release APK build. Added guarded VM status/install operations and operator documentation in VM-KONTROL PR #1. No VM install, secret write, HTTPS route change, or live NVIDIA request has been performed.
