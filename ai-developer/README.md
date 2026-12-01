@@ -1,0 +1,118 @@
+# AI Developer Gateway — Phase 1
+
+A small Python standard-library service for My App Store's app-scoped AI chat. Model inference is remote: the gateway calls NVIDIA NIM at `https://integrate.api.nvidia.com/v1/chat/completions`. No model weights, CUDA, PyTorch, llama.cpp, or GPU are installed on the Azure VM.
+
+## Phase 1 scope
+
+- Authenticated `GET /health`.
+- Authenticated `POST /v1/chat` with app ID, exact repository, and bounded chat history.
+- Server-side allowlist binds each app ID to one exact repository.
+- NVIDIA key and model are read only from the VM environment file.
+- Fixed NVIDIA endpoint, request timeout, maximum request/reply sizes, and at most two concurrent upstream requests.
+- Read-only GitHub diagnostics for the latest Actions run, jobs, failed steps, bounded failed-job logs, workflow YAML, and common build configuration files.
+- App ID is resolved against the server-side exact repository allowlist; the Android client cannot select another repository.
+- GitHub evidence is secret-redacted and treated as untrusted model input.
+- No shell execution, repository writes, commits, pushes, PRs, builds, or releases.
+
+## NVIDIA model
+
+The initial recommended model is `nvidia/nemotron-3.5-super-vl-120b-a12b`. NVIDIA lists it as a free API endpoint and describes it for agentic, coding, tool-calling, and multimodal workloads. It is an early-access model, so availability and rate limits may change. The model ID remains configurable through `NVIDIA_MODEL`; the VM does not download or host model weights.
+
+- [NVIDIA model page and API example](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/deploy)
+
+## Local test
+
+```bash
+python3 -m unittest -v
+```
+
+Tests mock NVIDIA and do not need an API key or network access.
+
+## Configuration
+
+Copy `.env.example` to `/etc/ai-developer/agent.env` on the VM and replace placeholders. Generate a long random `AI_DEVELOPER_TOKEN` on the VM; do not commit it or package it in the APK. `NVIDIA_MODEL` must be a model available to the NVIDIA account. `AI_DEVELOPER_ALLOWED_REPOSITORIES` is a comma-separated list of `app-id=owner/repo` entries and must match the catalog. For GitHub diagnostics, the preferred configuration is a GitHub App installed only on the repositories in `AI_DEVELOPER_ALLOWED_REPOSITORIES`, with **Metadata: read**, **Contents: read**, and **Actions: read** permissions. Set `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY_FILE`; keep the PEM at `/etc/ai-developer/github-app.pem`, owned by `root:ai-developer`, mode `0640`. The gateway creates and refreshes installation tokens automatically using OpenSSL and keeps them only in memory. `GITHUB_READ_TOKEN` is an optional static-token fallback. Never use a broad personal access token for production.
+
+The current catalog allowlist is:
+- `my-app-store=dincer552/socialworst`
+- `dyssh=dincer552/dyssh`
+- `instaviewer=dincer552/instaviewer`
+- `tv-remote=dincer552/tv-apk`
+- `testpak2=dincer552/fasterfast`
+
+The detail-page build status uses the authenticated `/v1/diagnostics` gateway endpoint. Android no longer calls the unauthenticated GitHub API directly, avoiding the public unauthenticated rate limit that caused HTTP 403 on the Store details page.
+
+The Android client stores its gateway connection credential using Android Keystore-backed encryption. The NVIDIA API key is never sent to Android.
+
+## Run manually for a local smoke test
+
+```bash
+export AI_DEVELOPER_TOKEN='replace-me'
+export AI_DEVELOPER_ALLOWED_REPOSITORIES='tv-remote=dincer552/tv-apk'
+export NVIDIA_API_KEY='your-key'
+export NVIDIA_MODEL='nvidia/nemotron-3.5-super-vl-120b-a12b'
+python3 agent.py
+```
+
+The server binds only to `127.0.0.1:8766`. Do not expose this port directly to the Internet. A later deployment step must add the HTTPS reverse-proxy/tunnel route and its Access policy before the Android app connects.
+
+## Health request
+
+```bash
+curl -H "Authorization: Bearer $AI_DEVELOPER_TOKEN" \
+  http://127.0.0.1:8766/health
+```
+
+## Chat request
+
+```bash
+curl -X POST http://127.0.0.1:8766/v1/chat \
+  -H "Authorization: Bearer $AI_DEVELOPER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"app_id":"tv-remote","app_name":"TV Kumanda","repository":"dincer552/tv-apk","messages":[{"role":"user","content":"Build hatası için hangi logları paylaşmalıyım?"}]}'
+```
+
+## Read-only GitHub diagnostics — Phase 3 foundation
+
+When `GITHUB_READ_TOKEN` is configured, every `POST /v1/chat` automatically fetches fresh evidence for the selected app's allowlisted repository before calling NVIDIA:
+
+- Latest Actions workflow run, branch, commit SHA, timestamps, and run URL.
+- Up to 50 jobs and their step names/status/conclusions.
+- Failed-job log excerpts (up to 3 jobs, bounded to 32 KB each).
+- Up to 6 workflow YAML files and a fixed allowlist of common build configuration files.
+- Secret redaction for common key/token/password formats before model context is assembled.
+
+Authenticated `GET /v1/diagnostics?app_id=tv-remote` returns the same read-only evidence without calling NVIDIA. The server resolves `app_id` to its repository; it does not accept a repository override on this endpoint.
+
+The Android response displays the repository, branch, run ID, conclusion, job count, and file count used as evidence. If `GITHUB_READ_TOKEN` is missing, the response explicitly warns that the answer was not based on live GitHub logs.
+
+**Credential setup:** create a GitHub App installed only on the repositories listed in `AI_DEVELOPER_ALLOWED_REPOSITORIES`. Grant only `Contents: read` and `Actions: read`. Generate an installation token and place it in the VM environment as `GITHUB_READ_TOKEN`. The token is never sent to Android or NVIDIA. Because installation tokens expire, refresh and reload it securely; automatic GitHub App JWT/token renewal is a later hardening item.
+
+This phase is read-only. It cannot create branches, edit files, run workflows, open PRs, merge, release, or access the signing service.
+
+## systemd deployment notes
+
+1. Create a dedicated unprivileged `ai-developer` user.
+2. Copy this directory to `/opt/ai-developer` and install `ai-developer.service` to `/etc/systemd/system/`.
+3. Create `/etc/ai-developer/agent.env` from `.env.example`; use a restrictive owner/mode such as `root:ai-developer` and `0640`.
+4. Create `/var/lib/ai-developer` owned by `ai-developer` (reserved for later task/audit persistence).
+5. Run `systemctl daemon-reload`, then start and verify the service only after secrets and the route are configured.
+6. Keep the service loopback-only and publish it only through a private HTTPS tunnel/proxy with authentication. Do not open port 8766 in the Azure NSG.
+
+The systemd unit applies a 256 MiB memory cap and 50% CPU quota as initial guardrails. These are not measured resource guarantees; monitor actual usage before changing them.
+
+## Security and next phase
+
+This is a personal V1 gateway token, not a full user-identity system. Use HTTPS and an Access policy when making it reachable from Android, and do not reuse the signer admin token. For production multi-device use, replace the shared client token with per-device short-lived sessions.
+
+Phase 2 adds the Android detail-page chat UI and Android Keystore-backed gateway connection settings. The Python gateway tests, Android unit tests, and unsigned release APK build passed in GitHub Actions run [46497872492](https://github.com/dincer552/socialworst/actions/runs/46497872492). Physical-device UI acceptance is still required.
+
+### Next operational steps
+
+1. Install a test build on a physical Android device and verify the app detail panel, scrolling, keyboard behavior, and existing Store flows.
+2. On the Azure VM, create the dedicated service user, protected environment file, and systemd service. Configure `AI_DEVELOPER_TOKEN`, `NVIDIA_API_KEY`, the recommended NVIDIA model ID, and the exact app-to-repository allowlist. Never commit real values.
+3. Start the gateway bound to `127.0.0.1:8766`; verify `/health` locally with the bearer token.
+4. Add a private HTTPS tunnel/proxy route with an Access policy. Do not open TCP 8766 in the Azure NSG or expose it directly to the Internet.
+5. From a trusted client, verify `/health` and one `/v1/chat` request over HTTPS. Confirm provider keys do not appear in Android, request logs, or error messages.
+6. Configure `GITHUB_READ_TOKEN` using a GitHub App installation token with only `Contents: read` and `Actions: read` permissions. Verify `GET /v1/diagnostics?app_id=...` and a chat request that includes real build evidence. Keep all write permissions disabled.
+
+The VM deployment and live NVIDIA smoke test have not been performed yet. Do not continue to GitHub diagnostics until the gateway is deployed and its HTTPS/authentication path is verified.

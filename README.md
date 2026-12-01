@@ -20,6 +20,38 @@ The store reads [app-catalog.json](./app-catalog.json):
 
 The app checks each latest GitHub Release, downloads the configured APK asset, verifies its SHA-256 digest when available, and asks Android's package installer to install it.
 
+## AI Developer — phased implementation
+
+My App Store will gain an app-scoped AI developer directly inside each app's detail page. The UI follows the mobile reference: app/build summary, **AI Geliştirici** heading, assistant chat bubbles, multiline command box, **Log analizi / Kod düzeltme / Build ve test** quick actions, and a full-width **AI ile analiz et** action. Proposed source changes will be shown as a diff with explicit approval controls.
+
+The architecture keeps inference out of the VM:
+
+- **NVIDIA NIM** runs the model remotely through its OpenAI-compatible API.
+- **Azure VM** runs only a small authenticated gateway/orchestrator, task state, audit logs, and GitHub coordination. No model weights, CUDA, or local LLM runtime are required.
+- **Android** is the UI client. NVIDIA and GitHub credentials must never be embedded in the APK.
+- Each AI session is bound to the exact repository associated with the selected catalog app.
+- Repository/log content is untrusted input. No arbitrary shell execution is allowed.
+- GitHub changes are prepared on an isolated branch and shown as a diff. Commit/PR creation requires explicit approval; merge/release requires a separate approval.
+- The existing OIDC signing service remains isolated. AI must never access JKS files, signing passwords, or signing admin tokens.
+
+The existing `cloud-agent/` remains a restricted VM diagnostics agent; it is not silently repurposed as a code-writing agent. The implementation checklist is in [AI_DEVELOPER_PLAN.md](./AI_DEVELOPER_PLAN.md). **The Phase 1 gateway, Phase 2 app-detail chat UI/Keystore connection settings, and Phase 3 read-only GitHub diagnostics foundation are implemented on `feature/ai-developer-foundation`.** GitHub Actions run [#370](https://github.com/dincer552/socialworst/actions/runs/46501840557) passed gateway/diagnostics tests, Android unit tests, debug APK build and artifact upload, and unsigned release APK build. Physical-device acceptance remains pending. The VM deployment workflow is prepared in [VM-KONTROL PR #1](https://github.com/dincer552/VM-KONTROL/pull/1); it has not been merged or executed, and no real NVIDIA request has been made.
+
+### AI Developer — next steps
+
+The work is being delivered in this order; see [AI_DEVELOPER_PLAN.md](./AI_DEVELOPER_PLAN.md) for the detailed checklist.
+
+1. **Physical-device UI acceptance:** a PR-only Debug APK artifact is now added to the workflow. It uses the `.debug` application ID suffix so it can be installed beside the production Store. After the new CI run uploads it, install that artifact and verify chat scrolling, keyboard/IME behavior, small-screen layout, connection settings, and existing Store install/update flows.
+2. **Private gateway deployment:** merge and use [VM-KONTROL PR #1](https://github.com/dincer552/VM-KONTROL/pull/1). Run `ai-developer-status` first. Configure the NVIDIA model/key, GitHub App installation token, and separate AI gateway token directly in `/etc/ai-developer/agent.env` on the VM; then run `install-ai-developer` and verify authenticated loopback health. The workflow does not alter HTTPS routing; add an authenticated private HTTPS route only after the local smoke test, without opening the gateway port publicly.
+3. **Live NVIDIA smoke test:** verify authenticated health and one chat request without exposing the provider key to Android or logs.
+4. **GitHub read-only diagnostics:** the gateway now supports a server-side `GITHUB_READ_TOKEN`, app/repository allowlisting, latest workflow/job/step lookup, bounded ZIP log extraction, workflow/build-file reads, compiler-error source-file reads, secret redaction, and automatic evidence injection into NVIDIA chat. Configure a GitHub App installation token with only Contents: read and Actions: read on the VM; then validate the live endpoint. Automatic token refresh is still pending.
+5. **Proposed code changes:** prepare changes on an isolated branch, show the file list and diff, and require explicit approval before commit/PR creation.
+6. **Build/test loop:** run or monitor GitHub Actions for the approved branch; do not automatically retry or publish without user intent.
+7. **Release:** after successful checks, require a separate explicit approval and preserve the existing OIDC signer and catalog release format.
+
+The current CI run does not prove the physical-device UI or live NVIDIA connectivity. No Azure VM configuration, NVIDIA secret, GitHub credential, tunnel route, or production release has been changed as part of this documentation update.
+
+NVIDIA's hosted API Catalog is intended for evaluation/prototyping; model availability and request limits vary by account/model. Configure the NVIDIA key only on the VM. See the [NVIDIA NIM API docs](https://docs.api.nvidia.com/nim/reference/llm-apis).
+
 ## Central signing
 
 The repository now contains a central signing service in [signing-service](./signing-service/README.md).
