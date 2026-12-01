@@ -36,6 +36,8 @@ The architecture keeps inference out of the VM:
 
 The existing `cloud-agent/` remains a restricted VM diagnostics agent; it is not silently repurposed as a code-writing agent. The implementation checklist is in [AI_DEVELOPER_PLAN.md](./AI_DEVELOPER_PLAN.md). The Phase 1 gateway, Phase 2 app-detail chat UI/Keystore connection settings, and Phase 3 read-only GitHub diagnostics foundation are implemented. The current `feature/ai-developer-phases-3-6` branch fixes GitHub App-only diagnostics authentication, validates the protected PEM file, adds a least-privilege validation workflow, and improves Android gateway setup with a default URL and a pre-save connection test. Local verification passed 30 gateway tests and Android unit tests, with debug and unsigned release APKs built. GitHub Actions run [46656488674](https://github.com/dincer552/socialworst/actions/runs/46656488674) passed those checks and uploaded APK artifacts. Phases 4–6 (code-change approval/write flow, build repair loop, and device acceptance) remain incomplete. The VM-KONTROL repository and the `ai.dinceryuk.com` hostname are not accessible from the current workspace, so VM deployment and live NVIDIA/GitHub diagnostics have not been verified.
 
+On 2026-12-01, the VM/gateway access checks were repeated from the feature branch: `dincer552/VM-KONTROL` remained unavailable to the active GitHub account and `ai.dinceryuk.com` did not resolve from the workspace. Gateway and Android tests/builds still pass locally, but these results do not establish live service connectivity.
+
 ### AI Developer — next steps
 
 The work is being delivered in this order; see [AI_DEVELOPER_PLAN.md](./AI_DEVELOPER_PLAN.md) for the detailed checklist.
