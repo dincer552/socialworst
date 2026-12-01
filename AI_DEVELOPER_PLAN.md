@@ -1,6 +1,6 @@
 # My App Store AI Developer
 
-Status: **The Phase 1–3 read-only foundation exists. On `feature/ai-developer-phases-3-6`, GitHub App-only diagnostics authentication, secure PEM readiness checks, and GitHub error handling have been corrected; all 30 mocked gateway tests pass. Android unit tests and local debug/unsigned-release APK builds also pass. GitHub App credentials, VM deployment, live GitHub/NVIDIA/Cloudflare checks, and physical-device acceptance are not verified. Phases 4–6 (code-change review/write flow, build repair loop, and device acceptance) are not implemented.**
+Status: **The Phase 1–3 read-only foundation exists. On `feature/ai-developer-phases-3-6`, GitHub App-only diagnostics authentication, secure PEM readiness checks, and GitHub error handling have been corrected; all 30 mocked gateway tests pass. Android connection settings now default to the documented gateway URL and support an unsaved, short-timeout health test; Android unit tests and local debug/unsigned-release APK builds pass. GitHub App credentials, VM deployment, live GitHub/NVIDIA/Cloudflare checks, and physical-device acceptance are not verified. Phases 4–6 (code-change review/write flow, build repair loop, and device acceptance) are not implemented.**
 
 This document is the implementation source of truth for the AI Developer feature. Work is delivered in small, independently testable phases. The Android app remains a lightweight client; inference runs on NVIDIA-hosted NIM endpoints, not on the Azure VM.
 
@@ -69,6 +69,8 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [ ] Add focused AI client/UI tests, verify keyboard/IME behavior on a physical device, and confirm existing store flows remain unchanged.
 - [x] Add a PR-only `assembleDebug` + artifact-upload workflow so the `.debug` package can be installed alongside the production Store without replacing it.
 - [ ] Verify the new debug artifact upload in GitHub Actions and install it on the physical device.
+- [x] Default the gateway URL to `https://ai.dinceryuk.com`, explain the missing access-token state, and add an 8/10-second connection test that does not save credentials; validate root-only HTTPS URL rules with Android unit tests.
+- [ ] Confirm the configured URL/token and health response on a physical Android device. The workspace cannot resolve `ai.dinceryuk.com`; no live connection result is claimed.
 
 ### Phase 3 — GitHub read-only diagnostics
 - [x] Add GitHub App authentication using an RSA private key stored only on the VM; mint installation tokens and refresh them automatically before expiry. A static fine-grained `GITHUB_READ_TOKEN` remains an optional fallback.
@@ -125,6 +127,7 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - 2026-12-01: Expanded the GitHub gateway to support automatic GitHub App installation-token creation and refresh (PEM stays on the VM), clarified rate-limit errors, and updated the VM-KONTROL installer to deploy from socialworst/main. The app-detail build status now uses the authenticated AI gateway instead of anonymous GitHub API calls. The configured allowlist contains all five current Store apps. The user workspace cannot resolve `dincer552/VM-KONTROL`, so its current status and workflow configuration cannot be independently checked here.
 - 2026-12-01: Created `feature/ai-developer-phases-3-6`. Fixed the diagnostics guard to accept GitHub App-only configuration, consolidated GitHub 401/403/rate-limit handling, and added mock coverage for JWT/token minting, cache refresh, App-only diagnostics, static fallback, and API errors. Added a least-privilege feature-branch validation workflow. GitHub Actions run [46653559681](https://github.com/dincer552/socialworst/actions/runs/46653559681) passed gateway tests, Android unit tests, debug and unsigned release builds, and APK artifact upload.
 - 2026-12-01: Local verification passed: 30 Python gateway tests, Android `testDebugUnitTest`, `assembleDebug`, and `assembleRelease`. APKs are unsigned/release-safe; no VM deployment, GitHub App live test, NVIDIA request, Cloudflare route check, physical-device test, signer change, or release was performed. The public AI gateway hostname did not resolve from this workspace.
+- 2026-12-01: Android connection UX now uses the documented gateway URL as the default, shows that a gateway access token is required when none is saved, can test credentials before saving with a short health timeout, and reports DNS/TLS/timeout errors in Turkish. Added unit coverage for HTTPS URL validation. Android unit tests and debug/unsigned release APK builds pass locally. Actual device preferences, VM health, and gateway DNS remain unverified.
 
 ## NVIDIA API notes
 

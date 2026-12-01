@@ -56,14 +56,18 @@ fun AiDeveloperPanel(app: StoreAppListing) {
     var connectionRevision by remember { mutableStateOf(0) }
     var connected by remember { mutableStateOf(false) }
     var connectionStatus by remember { mutableStateOf("AI bağlantısı kontrol ediliyor…") }
+    var connectionProblem by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(connectionRevision) {
         if (!AiDeveloperSettings.isConfigured(context)) {
             connected = false
-            connectionStatus = "AI servisi henüz yapılandırılmadı."
+            connectionProblem = false
+            connectionStatus =
+                "Yapılandırılmamış • AI erişim token'ı gerekli. Gateway: ${AiDeveloperSettings.baseUrl(context)}"
         } else {
             connected = false
+            connectionProblem = false
             connectionStatus = "AI servisine bağlanılıyor…"
             try {
                 val health = AiDeveloperClient.health(context)
@@ -71,14 +75,19 @@ fun AiDeveloperPanel(app: StoreAppListing) {
                 connectionStatus = if (connected) {
                     val model = health.optString("model", "NVIDIA NIM")
                     if (health.optBoolean("github_read_configured")) {
-                        "NVIDIA bağlı • GitHub salt-okunur bağlı • $model"
+                        "Gateway bağlı • NVIDIA ayarı mevcut • GitHub salt-okunur bağlı • $model"
                     } else {
-                        "NVIDIA bağlı • GitHub salt-okunur erişimi yapılandırılmadı • $model"
+                        "Gateway bağlı • NVIDIA ayarı mevcut • GitHub salt-okunur erişimi yapılandırılmadı • $model"
                     }
+                } else if (health.optBoolean("ok")) {
+                    connectionProblem = true
+                    "Gateway yanıt verdi, ancak NVIDIA model ayarı hazır değil."
                 } else {
-                    "Gateway erişilebilir; NVIDIA model ayarı eksik."
+                    connectionProblem = true
+                    "AI gateway sağlık kontrolünden geçemedi."
                 }
             } catch (error: Exception) {
+                connectionProblem = true
                 connectionStatus = error.message ?: "AI servisine ulaşılamadı."
             }
         }
@@ -101,6 +110,9 @@ fun AiDeveloperPanel(app: StoreAppListing) {
                 messages.add(AiDeveloperMessage("assistant", reply))
             } catch (error: Exception) {
                 errorText = error.message ?: "AI isteği tamamlanamadı."
+                connected = false
+                connectionProblem = true
+                connectionStatus = errorText ?: "AI servisine ulaşılamadı."
             } finally {
                 busy = false
             }
@@ -198,7 +210,11 @@ fun AiDeveloperPanel(app: StoreAppListing) {
         errorText?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 10.sp) }
         Text(
             connectionStatus,
-            color = if (connected) Color(0xFF65D99A) else AiPanelMuted,
+            color = when {
+                connected -> Color(0xFF65D99A)
+                connectionProblem -> Color(0xFFFF8A80)
+                else -> AiPanelMuted
+            },
             fontSize = 10.sp
         )
         Button(
@@ -215,7 +231,7 @@ fun AiDeveloperPanel(app: StoreAppListing) {
             Text("AI BAĞLANTI AYARLARI", fontSize = 10.sp)
         }
         Text(
-            "GitHub logları yalnızca sunucuda salt-okunur erişim yapılandırıldığında analiz edilir. Kod değiştirme, build başlatma ve yayınlama henüz etkin değildir.",
+            "Bağlantı yoksa analiz düğmesi devre dışıdır; gateway URL ve erişim token'ını ayarlardan test edin. Kod değiştirme, build başlatma ve yayınlama henüz etkin değildir.",
             color = AiPanelMuted,
             fontSize = 10.sp
         )
@@ -262,9 +278,13 @@ private fun AiDeveloperSettingsDialog(
     onSaved: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf(AiDeveloperSettings.baseUrl(context)) }
     var token by remember { mutableStateOf(AiDeveloperSettings.accessToken(context)) }
     var error by remember { mutableStateOf<String?>(null) }
+    var testStatus by remember { mutableStateOf<String?>(null) }
+    var testPassed by remember { mutableStateOf<Boolean?>(null) }
+    var testing by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -278,16 +298,26 @@ private fun AiDeveloperSettingsDialog(
                 )
                 OutlinedTextField(
                     value = url,
-                    onValueChange = { url = it },
+                    onValueChange = {
+                        url = it
+                        testStatus = null
+                        testPassed = null
+                        error = null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("AI servis HTTPS adresi", fontSize = 11.sp) },
-                    placeholder = { Text("https://ai.example.com", fontSize = 11.sp) },
+                    placeholder = { Text(AiDeveloperSettings.DEFAULT_BASE_URL, fontSize = 11.sp) },
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
                 )
                 OutlinedTextField(
                     value = token,
-                    onValueChange = { token = it },
+                    onValueChange = {
+                        token = it
+                        testStatus = null
+                        testPassed = null
+                        error = null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("AI erişim token'ı", fontSize = 11.sp) },
@@ -295,23 +325,74 @@ private fun AiDeveloperSettingsDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
                 )
+                testStatus?.let {
+                    Text(
+                        it,
+                        color = when (testPassed) {
+                            true -> Color(0xFF65D99A)
+                            false -> Color(0xFFFF8A80)
+                            null -> AiPanelMuted
+                        },
+                        fontSize = 10.sp
+                    )
+                }
                 error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 10.sp) }
             }
         },
         confirmButton = {
-            Button(onClick = {
-                try {
-                    AiDeveloperSettings.save(context, url, token)
-                    onSaved()
-                } catch (failure: Exception) {
-                    error = failure.message ?: "AI ayarları kaydedilemedi."
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        if (testing) return@OutlinedButton
+                        error = null
+                        testing = true
+                        testStatus = "Gateway bağlantısı test ediliyor…"
+                        testPassed = null
+                        scope.launch {
+                            try {
+                                val health = AiDeveloperClient.testConnection(url, token)
+                                val providerReady = health.optBoolean("provider_configured")
+                                testPassed = health.optBoolean("ok") && providerReady
+                                testStatus = when {
+                                    testPassed == true ->
+                                        "Gateway yanıt verdi • NVIDIA ayarı mevcut${if (health.optBoolean("github_read_configured")) " • GitHub bağlı" else " • GitHub henüz bağlı değil"}."
+                                    health.optBoolean("ok") ->
+                                        "Gateway yanıt verdi; NVIDIA model ayarı hazır değil."
+                                    else -> "Gateway health kontrolü başarısız."
+                                }
+                            } catch (failure: Exception) {
+                                testPassed = false
+                                testStatus = failure.message ?: "Gateway bağlantı testi başarısız."
+                            } finally {
+                                testing = false
+                            }
+                        }
+                    },
+                    enabled = !testing && url.isNotBlank() && token.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (testing) "TEST EDİLİYOR…" else "BAĞLANTIYI TEST ET", fontSize = 10.sp)
                 }
-            }) {
-                Text("KAYDET", fontSize = 10.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("KAPAT", fontSize = 10.sp) }
+                    Button(onClick = {
+                        try {
+                            AiDeveloperSettings.save(context, url, token)
+                            onSaved()
+                        } catch (failure: Exception) {
+                            error = failure.message ?: "AI ayarları kaydedilemedi."
+                        }
+                    }) {
+                        Text("KAYDET", fontSize = 10.sp)
+                    }
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("KAPAT", fontSize = 10.sp) }
         },
         containerColor = AiPanel,
         titleContentColor = Color.White,

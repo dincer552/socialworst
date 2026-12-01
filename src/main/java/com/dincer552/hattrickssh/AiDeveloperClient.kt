@@ -10,7 +10,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.UnknownHostException
 import java.net.URL
+import javax.net.ssl.SSLHandshakeException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -26,10 +30,33 @@ object AiDeveloperSettings {
     private const val PREFS = "ai_developer_settings"
     private const val KEY_ALIAS = "my_app_store_ai_developer_token_key"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    const val DEFAULT_BASE_URL = "https://ai.dinceryuk.com"
 
     fun baseUrl(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString("base_url", null).orEmpty()
+            .getString("base_url", null).orEmpty().ifBlank { DEFAULT_BASE_URL }
+
+    internal fun normalizeBaseUrl(value: String): String {
+        val trimmed = value.trim()
+        val uri = try {
+            URI(trimmed)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("AI servis adresi geçerli bir HTTPS adresi olmalı.")
+        }
+        require(uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()) {
+            "AI servis adresi HTTPS olmalı."
+        }
+        require(uri.rawUserInfo == null && uri.rawFragment == null && uri.rawQuery == null) {
+            "AI servis adresinde kullanıcı bilgisi, sorgu veya fragment bulunamaz."
+        }
+        require(uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") {
+            "AI servis adresinde yalnızca sunucu adı kullanılmalı."
+        }
+        require(uri.port == -1 || uri.port in 1..65535) {
+            "AI servis portu geçersiz."
+        }
+        return trimmed.trimEnd('/')
+    }
 
     fun accessToken(context: Context): String {
         val encrypted = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -53,19 +80,13 @@ object AiDeveloperSettings {
             accessToken(context).isNotBlank()
 
     fun save(context: Context, url: String, token: String) {
-        val parsed = android.net.Uri.parse(url.trim())
-        require(parsed.scheme.equals("https", ignoreCase = true) && !parsed.host.isNullOrBlank()) {
-            "AI servis adresi HTTPS olmalı."
-        }
-        require(parsed.userInfo == null && parsed.fragment == null) {
-            "AI servis adresinde kullanıcı bilgisi veya fragment bulunamaz."
-        }
+        val normalizedUrl = normalizeBaseUrl(url)
         require(token.isNotBlank()) { "AI erişim token'ı gerekli." }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val encrypted = cipher.iv + cipher.doFinal(token.trim().toByteArray(Charsets.UTF_8))
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("base_url", url.trim().trimEnd('/'))
+            .putString("base_url", normalizedUrl)
             .putString("access_token", Base64.encodeToString(encrypted, Base64.NO_WRAP))
             .apply()
     }
@@ -90,6 +111,18 @@ object AiDeveloperClient {
     suspend fun health(context: Context): JSONObject = withContext(Dispatchers.IO) {
         request(context, "/health", null)
     }
+
+    suspend fun testConnection(baseUrl: String, accessToken: String): JSONObject =
+        withContext(Dispatchers.IO) {
+            request(
+                AiDeveloperSettings.normalizeBaseUrl(baseUrl),
+                accessToken,
+                "/health",
+                null,
+                connectTimeout = 8_000,
+                readTimeout = 10_000
+            )
+        }
 
     suspend fun send(
         context: Context,
@@ -165,6 +198,17 @@ object AiDeveloperClient {
     private fun request(context: Context, path: String, payload: JSONObject?): JSONObject {
         val baseUrl = AiDeveloperSettings.baseUrl(context)
         val token = AiDeveloperSettings.accessToken(context)
+        return request(baseUrl, token, path, payload)
+    }
+
+    private fun request(
+        baseUrl: String,
+        token: String,
+        path: String,
+        payload: JSONObject?,
+        connectTimeout: Int = 12_000,
+        readTimeout: Int = 75_000
+    ): JSONObject {
         require(baseUrl.startsWith("https://", ignoreCase = true)) {
             "AI servisi HTTPS adresi Ayarlar bölümünden yapılandırılmalı."
         }
@@ -172,8 +216,8 @@ object AiDeveloperClient {
 
         val connection = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
             requestMethod = if (payload == null) "GET" else "POST"
-            connectTimeout = 12_000
-            readTimeout = 75_000
+            this.connectTimeout = connectTimeout
+            this.readTimeout = readTimeout
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Accept", "application/json")
             if (payload != null) {
@@ -203,6 +247,12 @@ object AiDeveloperClient {
                 throw IOException(json.optString("error").ifBlank { "AI servisi HTTP $code yanıtı verdi." })
             }
             return json
+        } catch (_: UnknownHostException) {
+            throw IOException("AI gateway adresi bulunamadı. HTTPS adresini ve ağ bağlantısını kontrol edin.")
+        } catch (_: SocketTimeoutException) {
+            throw IOException("AI gateway zaman aşımına uğradı. Bağlantıyı kontrol edip tekrar deneyin.")
+        } catch (_: SSLHandshakeException) {
+            throw IOException("AI gateway HTTPS sertifikası doğrulanamadı.")
         } finally {
             connection.disconnect()
         }

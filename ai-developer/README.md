@@ -43,6 +43,8 @@ The detail-page build status uses the authenticated `/v1/diagnostics` gateway en
 
 The Android client stores its gateway connection credential using Android Keystore-backed encryption. The NVIDIA API key is never sent to Android.
 
+The Android connection screen defaults the gateway URL to `https://ai.dinceryuk.com`, but still requires the separate `AI_DEVELOPER_TOKEN` configured on the VM. Its pre-save **Bağlantıyı test et** action sends an authenticated `/health` request with a short timeout and does not persist the entered token. Health reports whether the provider is configured; it does not itself prove a live NVIDIA inference request. Live VM, DNS/Cloudflare, and device checks must be verified separately.
+
 ## Run manually for a local smoke test
 
 ```bash
