@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import threading
 import time
@@ -128,8 +129,24 @@ def redact_secrets(value: str) -> str:
 
 
 def github_app_configured() -> bool:
-    values = (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY_FILE)
-    return all(values) and Path(GITHUB_APP_PRIVATE_KEY_FILE).is_file()
+    if (
+        not GITHUB_APP_ID.isdigit()
+        or not GITHUB_APP_INSTALLATION_ID.isdigit()
+        or not GITHUB_APP_PRIVATE_KEY_FILE
+    ):
+        return False
+    key_path = Path(GITHUB_APP_PRIVATE_KEY_FILE)
+    if not key_path.is_absolute():
+        return False
+    try:
+        key_stat = key_path.lstat()
+    except OSError:
+        return False
+    return (
+        stat.S_ISREG(key_stat.st_mode)
+        and key_stat.st_uid == 0
+        and (key_stat.st_mode & 0o037) == 0
+    )
 
 
 def github_read_configured() -> bool:
@@ -146,10 +163,15 @@ def _github_app_jwt() -> str:
         raise RuntimeError("GitHub App kimlik bilgileri eksik.")
     key_path = Path(GITHUB_APP_PRIVATE_KEY_FILE)
     try:
-        key_stat = key_path.stat()
+        key_stat = key_path.lstat()
     except OSError as error:
         raise RuntimeError("GitHub App private key dosyası VM'de bulunamadı.") from error
-    if not key_path.is_absolute() or key_stat.st_uid != 0 or (key_stat.st_mode & 0o027):
+    if (
+        not key_path.is_absolute()
+        or not stat.S_ISREG(key_stat.st_mode)
+        or key_stat.st_uid != 0
+        or (key_stat.st_mode & 0o037)
+    ):
         raise RuntimeError("GitHub App private key root sahibi olmalı ve diğer kullanıcılara kapalı olmalı.")
     now = int(time.time())
     header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
@@ -174,6 +196,8 @@ def _github_app_jwt() -> str:
 
 
 def _create_github_installation_token() -> tuple[str, float]:
+    if not GITHUB_APP_ID.isdigit() or not GITHUB_APP_INSTALLATION_ID.isdigit():
+        raise RuntimeError("GitHub App ID veya installation ID geçersiz.")
     jwt = _github_app_jwt()
     endpoint = f"{GITHUB_API_BASE_URL}/app/installations/{GITHUB_APP_INSTALLATION_ID}/access_tokens"
     request = Request(
@@ -192,17 +216,24 @@ def _create_github_installation_token() -> tuple[str, float]:
         with urlopen(request, timeout=GITHUB_TIMEOUT_SECONDS) as response:
             payload = json.loads(response.read(32_768).decode("utf-8"))
     except HTTPError as error:
-        raise RuntimeError(f"GitHub App installation token üretilemedi (HTTP {error.code}); App kurulumunu ve izinlerini kontrol edin.") from error
-    except (URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(
+            f"GitHub App installation token üretilemedi (HTTP {error.code}); "
+            "App kurulumunu ve izinlerini kontrol edin."
+        ) from error
+    except (URLError, TimeoutError, OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RuntimeError("GitHub App installation token isteği başarısız oldu.") from error
+    if not isinstance(payload, dict):
+        raise RuntimeError("GitHub App geçerli installation token döndürmedi.")
     token = payload.get("token")
     expires_at = payload.get("expires_at")
     if not isinstance(token, str) or not token or not isinstance(expires_at, str):
         raise RuntimeError("GitHub App geçerli installation token döndürmedi.")
     try:
         expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00")).timestamp()
-    except ValueError as error:
+    except (ValueError, OverflowError) as error:
         raise RuntimeError("GitHub App token son kullanma tarihi okunamadı.") from error
+    if expiry <= time.time():
+        raise RuntimeError("GitHub App süresi dolmuş installation token döndürdü.")
     return token, expiry
 
 
@@ -219,6 +250,29 @@ def get_github_read_token(force_refresh: bool = False) -> str:
         GITHUB_TOKEN_CACHE = token
         GITHUB_TOKEN_EXPIRES_AT = expiry
         return token
+
+
+def _github_http_error(error: HTTPError) -> RuntimeError:
+    if error.code == 403:
+        remaining = error.headers.get("X-RateLimit-Remaining", "")
+        retry_after = error.headers.get("Retry-After", "")
+        if remaining == "0":
+            reset = error.headers.get("X-RateLimit-Reset", "")
+            wait = ""
+            if reset.isdigit():
+                wait = f" Yaklaşık {max(0, int(reset) - int(time.time()))} saniye sonra tekrar deneyin."
+            return RuntimeError("GitHub API istek sınırına ulaşıldı." + wait)
+        if retry_after.isdigit():
+            return RuntimeError(f"GitHub geçici olarak istekleri sınırladı. {retry_after} saniye sonra yeniden deneyin.")
+        return RuntimeError(
+            "GitHub erişimi reddedildi (HTTP 403); App kurulum kapsamını ve "
+            "Contents/Actions okuma izinlerini kontrol edin."
+        )
+    if error.code == 401:
+        return RuntimeError("GitHub kimlik doğrulaması başarısız (HTTP 401); App kurulumunu kontrol edin.")
+    if error.code == 404:
+        return RuntimeError("GitHub deposu, Actions kaydı veya dosya bulunamadı (HTTP 404).")
+    return RuntimeError(f"GitHub API HTTP {error.code} yanıtı verdi.")
 
 
 def github_request(path: str, *, accept: str = "application/vnd.github+json", max_bytes: int = MAX_GITHUB_RESPONSE_BYTES) -> bytes:
@@ -242,7 +296,6 @@ def github_request(path: str, *, accept: str = "application/vnd.github+json", ma
             raw = response.read(max_bytes + 1)
     except HTTPError as error:
         if error.code == 401 and github_app_configured():
-            # A revoked/expired cached installation token is refreshed once.
             token = get_github_read_token(force_refresh=True)
             retry = Request(
                 f"{GITHUB_API_BASE_URL}{path}",
@@ -258,25 +311,11 @@ def github_request(path: str, *, accept: str = "application/vnd.github+json", ma
                 with urlopen(retry, timeout=GITHUB_TIMEOUT_SECONDS) as response:
                     raw = response.read(max_bytes + 1)
             except HTTPError as retry_error:
-                raise RuntimeError(f"GitHub erişimi reddedildi (HTTP {retry_error.code}); App izinlerini kontrol edin.") from retry_error
-        elif error.code == 403:
-            remaining = error.headers.get("X-RateLimit-Remaining", "")
-            retry_after = error.headers.get("Retry-After", "")
-            if remaining == "0":
-                reset = error.headers.get("X-RateLimit-Reset", "")
-                wait = ""
-                if reset.isdigit():
-                    wait = f" Yaklaşık {max(0, int(reset) - int(time.time()))} saniye sonra tekrar deneyin."
-                raise RuntimeError("GitHub API istek sınırına ulaşıldı." + wait) from error
-            if retry_after.isdigit():
-                raise RuntimeError(f"GitHub geçici olarak istekleri sınırladı. {retry_after} saniye sonra yeniden deneyin.") from error
-            raise RuntimeError("GitHub erişimi reddedildi (HTTP 403); App kurulum kapsamını ve Contents/Actions okuma izinlerini kontrol edin.") from error
-        elif error.code == 401:
-            raise RuntimeError("GitHub kimlik doğrulaması başarısız (HTTP 401); App kurulumunu kontrol edin.") from error
-        elif error.code == 404:
-            raise RuntimeError("GitHub deposu, Actions kaydı veya dosya bulunamadı (HTTP 404).") from error
+                raise _github_http_error(retry_error) from retry_error
+            except (URLError, TimeoutError) as retry_error:
+                raise RuntimeError("GitHub API bağlantısı kurulamadı veya zaman aşımına uğradı.") from retry_error
         else:
-            raise RuntimeError(f"GitHub API HTTP {error.code} yanıtı verdi.") from error
+            raise _github_http_error(error) from error
     except (URLError, TimeoutError) as error:
         raise RuntimeError("GitHub API bağlantısı kurulamadı veya zaman aşımına uğradı.") from error
     if len(raw) > max_bytes:
@@ -390,8 +429,8 @@ def decode_job_logs(raw: bytes) -> str:
 
 def fetch_github_diagnostics(repository: str) -> dict:
     """Fetch latest workflow, job/step summaries, failed job logs, and build config."""
-    if not GITHUB_READ_TOKEN:
-        raise RuntimeError("GitHub salt-okunur erişim anahtarı sunucuda yapılandırılmamış.")
+    if not github_read_configured():
+        raise RuntimeError("GitHub salt-okunur erişimi VM'de yapılandırılmamış.")
     encoded_repo = repository
     repository_info = github_json(f"/repos/{encoded_repo}")
     if not isinstance(repository_info, dict):
@@ -572,7 +611,10 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "MyAppStoreAIDeveloper/0.2"
 
     def log_message(self, fmt: str, *args: object) -> None:
-        print(f"[ai-developer] {self.log_date_time_string()} {fmt % args}", flush=True)
+        print(
+            f"[ai-developer] {self.log_date_time_string()} {redact_secrets(fmt % args)}",
+            flush=True,
+        )
 
     def authorized(self) -> bool:
         supplied = self.headers.get("Authorization", "")

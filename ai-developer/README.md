@@ -73,7 +73,7 @@ curl -X POST http://127.0.0.1:8766/v1/chat \
 
 ## Read-only GitHub diagnostics — Phase 3 foundation
 
-When `GITHUB_READ_TOKEN` is configured, every `POST /v1/chat` automatically fetches fresh evidence for the selected app's allowlisted repository before calling NVIDIA:
+When GitHub read access is configured, every `POST /v1/chat` automatically fetches fresh evidence for the selected app's allowlisted repository before calling NVIDIA. The gateway supports either the preferred GitHub App configuration (`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and a protected PEM file) or the optional static `GITHUB_READ_TOKEN` fallback. GitHub App installation tokens are minted on demand, cached in memory, and refreshed before expiry; a GitHub API 401 triggers one token refresh and retry.
 
 - Latest Actions workflow run, branch, commit SHA, timestamps, and run URL.
 - Up to 50 jobs and their step names/status/conclusions.
@@ -83,9 +83,9 @@ When `GITHUB_READ_TOKEN` is configured, every `POST /v1/chat` automatically fetc
 
 Authenticated `GET /v1/diagnostics?app_id=tv-remote` returns the same read-only evidence without calling NVIDIA. The server resolves `app_id` to its repository; it does not accept a repository override on this endpoint.
 
-The Android response displays the repository, branch, run ID, conclusion, job count, and file count used as evidence. If `GITHUB_READ_TOKEN` is missing, the response explicitly warns that the answer was not based on live GitHub logs.
+The Android response displays the repository, branch, run ID, conclusion, job count, and file count used as evidence. If neither GitHub App credentials nor `GITHUB_READ_TOKEN` is configured, the response explicitly warns that the answer was not based on live GitHub logs.
 
-**Credential setup:** create a GitHub App installed only on the repositories listed in `AI_DEVELOPER_ALLOWED_REPOSITORIES`. Grant only `Contents: read` and `Actions: read`. Generate an installation token and place it in the VM environment as `GITHUB_READ_TOKEN`. The token is never sent to Android or NVIDIA. Because installation tokens expire, refresh and reload it securely; automatic GitHub App JWT/token renewal is a later hardening item.
+**Credential setup:** create a GitHub App installed only on the repositories listed in `AI_DEVELOPER_ALLOWED_REPOSITORIES`. Grant Metadata: read, Contents: read, and Actions: read. Store its numeric App ID and installation ID in the protected VM environment and the PEM at `/etc/ai-developer/github-app.pem`, owned by `root:ai-developer` with mode `0640`. The gateway signs short-lived App JWTs with OpenSSL and keeps installation tokens only in memory. An optional narrowly scoped static `GITHUB_READ_TOKEN` is used only when GitHub App credentials are not configured. Credentials are never sent to Android or NVIDIA.
 
 This phase is read-only. It cannot create branches, edit files, run workflows, open PRs, merge, release, or access the signing service.
 
@@ -113,6 +113,6 @@ Phase 2 adds the Android detail-page chat UI and Android Keystore-backed gateway
 3. Start the gateway bound to `127.0.0.1:8766`; verify `/health` locally with the bearer token.
 4. Add a private HTTPS tunnel/proxy route with an Access policy. Do not open TCP 8766 in the Azure NSG or expose it directly to the Internet.
 5. From a trusted client, verify `/health` and one `/v1/chat` request over HTTPS. Confirm provider keys do not appear in Android, request logs, or error messages.
-6. Configure `GITHUB_READ_TOKEN` using a GitHub App installation token with only `Contents: read` and `Actions: read` permissions. Verify `GET /v1/diagnostics?app_id=...` and a chat request that includes real build evidence. Keep all write permissions disabled.
+6. Configure the GitHub App with Metadata: read, Contents: read, and Actions: read permissions, installed only on the exact repositories in the VM allowlist. Verify `GET /v1/diagnostics?app_id=...` for each app and a chat request that includes real build evidence. Keep all write permissions disabled until a separately reviewed code-change phase is implemented.
 
 The VM deployment and live NVIDIA smoke test have not been performed yet. Do not continue to GitHub diagnostics until the gateway is deployed and its HTTPS/authentication path is verified.

@@ -2,6 +2,10 @@ import io
 import json
 import unittest
 import zipfile
+from base64 import urlsafe_b64decode
+from email.message import Message
+from types import SimpleNamespace
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 import agent
@@ -66,6 +70,15 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("ghp_", result)
         self.assertIn("[REDACTED]", result)
 
+    def test_gateway_access_log_redacts_token_query_values(self):
+        handler = object.__new__(agent.Handler)
+        handler.log_date_time_string = lambda: "date"
+        with patch("builtins.print") as print_mock:
+            handler.log_message('"%s" 200', "/v1/diagnostics?access_token=hidden-value")
+        logged = print_mock.call_args.args[0]
+        self.assertNotIn("hidden-value", logged)
+        self.assertIn("[REDACTED]", logged)
+
 
 class GithubDiagnosticsTests(unittest.TestCase):
     def test_decodes_github_job_log_zip_archive(self):
@@ -76,16 +89,17 @@ class GithubDiagnosticsTests(unittest.TestCase):
         self.assertIn("0_build.txt", decoded)
         self.assertIn("Compilation error", decoded)
 
-    @patch.object(agent, "GITHUB_READ_TOKEN", "")
-    def test_requires_server_side_read_token(self):
+    @patch.object(agent, "github_read_configured", return_value=False)
+    def test_requires_server_side_github_credentials(self, _configured):
         with self.assertRaises(RuntimeError):
             agent.fetch_github_diagnostics("dincer552/tv-apk")
 
-    @patch.object(agent, "GITHUB_READ_TOKEN", "installation-token")
+    @patch.object(agent, "GITHUB_READ_TOKEN", "")
+    @patch.object(agent, "github_read_configured", return_value=True)
     @patch.object(agent, "github_request")
     @patch.object(agent, "github_json")
     def test_collects_latest_run_failed_steps_logs_and_workflow_files(
-        self, github_json_mock, github_request_mock
+        self, github_json_mock, github_request_mock, _configured
     ):
         def json_side_effect(path):
             if path == "/repos/dincer552/tv-apk":
@@ -135,6 +149,40 @@ class GithubDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result["files"][0]["path"], ".github/workflows/android.yml")
         self.assertIn("src/main/java/MainActivity.kt", [item["path"] for item in result["files"]])
         self.assertEqual(github_request_mock.call_count, 3)
+
+    @patch.object(agent, "GITHUB_READ_TOKEN", "")
+    @patch.object(agent, "github_app_configured", return_value=True)
+    @patch.object(agent, "github_json")
+    @patch.object(agent, "fetch_repository_files", return_value=[])
+    def test_github_app_configuration_is_enough_for_diagnostics(
+        self, _files, github_json_mock, _app_configured
+    ):
+        github_json_mock.side_effect = [
+            {"default_branch": "main"},
+            {"workflow_runs": []},
+        ]
+        result = agent.fetch_github_diagnostics("dincer552/tv-apk")
+        self.assertFalse(result["has_workflow_run"])
+
+    @patch.object(agent, "GITHUB_READ_TOKEN", "")
+    @patch.object(agent, "github_app_configured", return_value=True)
+    @patch.object(agent, "get_github_read_token", return_value="app-installation-token")
+    @patch.object(agent, "urlopen")
+    def test_api_read_uses_installation_token_without_static_fallback(
+        self, urlopen_mock, _token, _app_configured
+    ):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, limit):
+                return b"{}"
+
+        urlopen_mock.return_value = FakeResponse()
+        self.assertEqual(agent.github_request("/repos/dincer552/tv-apk"), b"{}")
+        request = urlopen_mock.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer app-installation-token")
 
     def test_rejects_unsafe_repository_file_paths(self):
         with patch.object(agent, "GITHUB_READ_TOKEN", "token"), patch.object(agent, "github_json") as json_mock:
@@ -197,17 +245,196 @@ class ProviderRequestTests(unittest.TestCase):
 
 
 class GitHubAppTokenTests(unittest.TestCase):
-    def test_installation_token_is_cached_and_refreshed_near_expiry(self):
+    def setUp(self):
+        self.cache = (
+            agent.GITHUB_TOKEN_CACHE,
+            agent.GITHUB_TOKEN_EXPIRES_AT,
+        )
+        agent.GITHUB_TOKEN_CACHE = ""
+        agent.GITHUB_TOKEN_EXPIRES_AT = 0.0
+
+    def tearDown(self):
+        agent.GITHUB_TOKEN_CACHE, agent.GITHUB_TOKEN_EXPIRES_AT = self.cache
+
+    def http_error(self, code, message, headers):
+        error = HTTPError(
+            "https://api.github.com", code, message, headers, io.BytesIO()
+        )
+        self.addCleanup(error.close)
+        return error
+
+    @patch.object(agent, "GITHUB_READ_TOKEN", "")
+    def test_app_only_configuration_mints_and_caches_token(self):
         import time
 
         future = time.time() + 3600
         with patch.object(agent, "github_app_configured", return_value=True), \
              patch.object(agent, "_create_github_installation_token", return_value=("fresh-token", future)) as create_token, \
-             patch.object(agent, "GITHUB_TOKEN_CACHE", ""), \
-             patch.object(agent, "GITHUB_TOKEN_EXPIRES_AT", 0.0):
+             patch.object(agent, "GITHUB_READ_TOKEN", ""):
             self.assertEqual(agent.get_github_read_token(), "fresh-token")
             self.assertEqual(agent.get_github_read_token(), "fresh-token")
             create_token.assert_called_once()
+
+    @patch.object(agent, "GITHUB_APP_ID", "123")
+    @patch.object(agent, "GITHUB_APP_INSTALLATION_ID", "456")
+    @patch.object(agent, "_github_app_jwt", return_value="signed-jwt")
+    @patch.object(agent, "urlopen")
+    def test_creates_installation_token_with_app_jwt(self, urlopen_mock, _jwt):
+        import time
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, limit):
+                expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+                return json.dumps({"token": "installation-token", "expires_at": expires}).encode()
+
+        urlopen_mock.return_value = FakeResponse()
+        token, expiry = agent._create_github_installation_token()
+        self.assertEqual(token, "installation-token")
+        self.assertGreater(expiry, time.time())
+        request = urlopen_mock.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.github.com/app/installations/456/access_tokens")
+        self.assertEqual(request.get_header("Authorization"), "Bearer signed-jwt")
+
+    def test_refreshes_before_cached_token_expires(self):
+        import time
+
+        agent.GITHUB_TOKEN_CACHE = "near-expiry"
+        agent.GITHUB_TOKEN_EXPIRES_AT = time.time() + 60
+        with patch.object(agent, "github_app_configured", return_value=True), \
+             patch.object(agent, "_create_github_installation_token",
+                          return_value=("refreshed", time.time() + 3600)) as create_token:
+            self.assertEqual(agent.get_github_read_token(), "refreshed")
+            create_token.assert_called_once()
+
+    def test_does_not_cache_expired_installation_token(self):
+        import time
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, limit):
+                expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+                return json.dumps({"token": "expired", "expires_at": expires}).encode()
+
+        with patch.object(agent, "GITHUB_APP_ID", "123"), \
+             patch.object(agent, "GITHUB_APP_INSTALLATION_ID", "456"), \
+             patch.object(agent, "_github_app_jwt", return_value="signed-jwt"), \
+             patch.object(agent, "urlopen", return_value=FakeResponse()):
+            with self.assertRaisesRegex(RuntimeError, "süresi dolmuş"):
+                agent._create_github_installation_token()
+
+    @patch.object(agent, "github_read_configured", return_value=True)
+    @patch.object(agent, "github_app_configured", return_value=True)
+    @patch.object(agent, "get_github_read_token", side_effect=["expired", "fresh"])
+    @patch.object(agent, "urlopen")
+    def test_api_401_refreshes_app_token_once(self, urlopen_mock, _token, _app, _configured):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, limit):
+                return b"{}"
+
+        urlopen_mock.side_effect = [
+            self.http_error(401, "Unauthorized", Message()),
+            FakeResponse(),
+        ]
+        self.assertEqual(agent.github_request("/repos/dincer552/tv-apk"), b"{}")
+        self.assertEqual(urlopen_mock.call_count, 2)
+        self.assertEqual(urlopen_mock.call_args_list[-1].args[0].get_header("Authorization"), "Bearer fresh")
+
+    @patch.object(agent, "github_read_configured", return_value=True)
+    @patch.object(agent, "github_app_configured", return_value=False)
+    @patch.object(agent, "get_github_read_token", return_value="static-token")
+    @patch.object(agent, "urlopen")
+    def test_static_token_fallback_and_401_error(self, urlopen_mock, _token, _app, _configured):
+        with patch.object(agent, "GITHUB_READ_TOKEN", "static-token"):
+            urlopen_mock.side_effect = self.http_error(401, "Unauthorized", Message())
+            with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
+                agent.github_request("/repos/dincer552/tv-apk")
+        self.assertEqual(urlopen_mock.call_count, 1)
+
+    @patch.object(agent, "github_read_configured", return_value=True)
+    @patch.object(agent, "github_app_configured", return_value=False)
+    @patch.object(agent, "get_github_read_token", return_value="static-token")
+    @patch.object(agent, "urlopen")
+    def test_rate_limit_and_permission_403_are_reported(self, urlopen_mock, _token, _app, _configured):
+        rate_headers = Message()
+        rate_headers["X-RateLimit-Remaining"] = "0"
+        rate_headers["X-RateLimit-Reset"] = str(int(agent.time.time()) + 60)
+        urlopen_mock.side_effect = self.http_error(403, "Forbidden", rate_headers)
+        with self.assertRaisesRegex(RuntimeError, "istek sınırına"):
+            agent.github_request("/repos/dincer552/tv-apk")
+
+        permission_headers = Message()
+        urlopen_mock.side_effect = self.http_error(403, "Forbidden", permission_headers)
+        with self.assertRaisesRegex(RuntimeError, "App kurulum kapsamını"):
+            agent.github_request("/repos/dincer552/tv-apk")
+
+    @patch.object(agent, "GITHUB_APP_ID", "")
+    @patch.object(agent, "GITHUB_APP_INSTALLATION_ID", "")
+    def test_app_installation_token_rejects_missing_ids(self):
+        with self.assertRaisesRegex(RuntimeError, "ID"):
+            agent._create_github_installation_token()
+
+    @patch.object(agent, "GITHUB_APP_ID", "123")
+    @patch.object(agent, "github_app_configured", return_value=True)
+    @patch.object(agent.subprocess, "run", return_value=SimpleNamespace(stdout=b"signature"))
+    @patch.object(
+        agent.Path, "lstat",
+        return_value=SimpleNamespace(
+            st_uid=0, st_mode=agent.stat.S_IFREG | 0o640
+        ),
+    )
+    def test_builds_short_lived_app_jwt(self, _lstat, run_mock, _configured):
+        token = agent._github_app_jwt()
+        claims = json.loads(urlsafe_b64decode(token.split(".")[1] + "=="))
+        self.assertEqual(claims["iss"], "123")
+        self.assertLessEqual(claims["exp"] - claims["iat"], 600)
+        run_mock.assert_called_once()
+
+    def test_replaces_expired_cached_token(self):
+        import time
+
+        agent.GITHUB_TOKEN_CACHE = "expired-cache"
+        agent.GITHUB_TOKEN_EXPIRES_AT = time.time() - 10
+        with patch.object(agent, "github_app_configured", return_value=True), \
+             patch.object(agent, "_create_github_installation_token",
+                          return_value=("new-token", time.time() + 3600)) as create_token:
+            self.assertEqual(agent.get_github_read_token(), "new-token")
+            create_token.assert_called_once()
+
+    def test_static_token_is_used_when_app_is_not_configured(self):
+        with patch.object(agent, "github_app_configured", return_value=False), \
+             patch.object(agent, "GITHUB_READ_TOKEN", "static-fallback"):
+            self.assertEqual(agent.get_github_read_token(), "static-fallback")
+
+    @patch.object(agent, "GITHUB_APP_ID", "123")
+    @patch.object(agent, "GITHUB_APP_INSTALLATION_ID", "456")
+    @patch.object(agent, "GITHUB_APP_PRIVATE_KEY_FILE", "/etc/ai-developer/github-app.pem")
+    @patch.object(
+        agent.Path, "lstat",
+        return_value=SimpleNamespace(st_mode=agent.stat.S_IFREG | 0o640, st_uid=0),
+    )
+    def test_secure_root_owned_pem_is_accepted(self, _lstat):
+        self.assertTrue(agent.github_app_configured())
+
+    @patch.object(agent, "GITHUB_APP_ID", "123")
+    @patch.object(agent, "GITHUB_APP_INSTALLATION_ID", "456")
+    @patch.object(agent, "GITHUB_APP_PRIVATE_KEY_FILE", "/etc/ai-developer/github-app.pem")
+    @patch.object(
+        agent.Path, "lstat",
+        return_value=SimpleNamespace(st_mode=agent.stat.S_IFLNK | 0o777, st_uid=0),
+    )
+    def test_symlink_pem_is_not_reported_as_configured(self, _lstat):
+        self.assertFalse(agent.github_app_configured())
 
     def test_all_current_store_apps_have_individual_repository_scope(self):
         raw = (
