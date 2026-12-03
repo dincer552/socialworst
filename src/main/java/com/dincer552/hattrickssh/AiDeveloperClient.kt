@@ -486,7 +486,12 @@ object AiDeveloperClient {
 
     suspend fun fetchBuildStatus(context: Context, app: StoreAppListing): GithubBuildStatus? =
         withContext(Dispatchers.IO) {
-            val response = request(context, "/v1/diagnostics?app_id=${android.net.Uri.encode(app.id)}", null)
+            val response = request(
+                context,
+                "/v1/diagnostics?app_id=${android.net.Uri.encode(app.id)}" +
+                    "&repository=${android.net.Uri.encode(app.repository)}",
+                null
+            )
             val diagnostics = response.optJSONObject("diagnostics")
                 ?: throw IOException("GitHub tanılama yanıtı eksik.")
             if (!diagnostics.optBoolean("has_workflow_run")) return@withContext null
