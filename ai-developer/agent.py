@@ -1,27 +1,38 @@
 #!/usr/bin/env python3
-"""Loopback-only NVIDIA NIM gateway with app-scoped, read-only GitHub diagnostics.
+"""Loopback-only NVIDIA NIM gateway with app-scoped GitHub development tools.
 
-No repository writes, shell execution, builds, PRs, merges, releases, or signing access
-are implemented here. GitHub access is strictly read-only and repository-allowlisted.
+Repository changes are reviewed and explicitly approved before branch commits.
+Build dispatch is limited to safe, manually-dispatched workflows on proposal branches.
 """
 from __future__ import annotations
 
 import io
+import difflib
 import json
 import os
 import re
 import secrets
+import sqlite3
 import stat
 import subprocess
 import threading
 import time
+import uuid
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, urlopen
+from operations import (
+    BadOperationRequest,
+    DeveloperOperations,
+    OperationConflict,
+    OperationForbidden,
+    OperationError,
+)
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("AI_DEVELOPER_PORT", "8766"))
@@ -38,6 +49,7 @@ GITHUB_APP_PRIVATE_KEY_FILE = os.environ.get(
 GITHUB_TOKEN_LOCK = threading.Lock()
 GITHUB_TOKEN_CACHE = ""
 GITHUB_TOKEN_EXPIRES_AT = 0.0
+GITHUB_SCOPED_TOKEN_CACHE: dict[tuple[tuple[tuple[str, str], ...], str], tuple[str, float]] = {}
 GITHUB_API_BASE_URL = "https://api.github.com"
 ALLOWED_REPOSITORIES_RAW = os.environ.get("AI_DEVELOPER_ALLOWED_REPOSITORIES", "")
 MAX_BODY_BYTES = 32_768
@@ -49,10 +61,22 @@ MAX_GITHUB_RESPONSE_BYTES = 1_000_000
 MAX_LOG_CHARS = 32_000
 MAX_WORKFLOW_FILES = 6
 MAX_WORKFLOW_FILE_CHARS = 16_000
+MAX_EDITABLE_FILES = 5
+MAX_EDITABLE_FILE_BYTES = 24_000
+MAX_PROPOSAL_TOTAL_BYTES = 60_000
+MAX_PROPOSAL_DIFF_CHARS = 80_000
+PROPOSAL_TTL_SECONDS = 24 * 60 * 60
+STATE_DATABASE = os.environ.get("AI_DEVELOPER_STATE_DATABASE", "/var/lib/ai-developer/state.sqlite3")
+EDITABLE_EXTENSIONS = {".kt", ".java", ".py", ".xml", ".gradle", ".kts", ".toml", ".json", ".md"}
+BLOCKED_EDIT_PATH_PARTS = {
+    ".github", ".env", "signing-service", "cloud-agent", "gradle/wrapper",
+    "local.properties", "keystore", "secrets",
+}
 UPSTREAM_TIMEOUT_SECONDS = 60
 GITHUB_TIMEOUT_SECONDS = 20
 UPSTREAM_SLOTS = threading.BoundedSemaphore(value=2)
 REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+PACKAGE_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$")
 SAFE_REPO_PATH_PATTERN = re.compile(r"^[A-Za-z0-9_./-]+$")
 SECRET_PATTERNS = [
     re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer|token)\s+)[^\s,;]+"),
@@ -97,9 +121,18 @@ def validate_chat_payload(payload: object) -> tuple[str, str, str, list[dict[str
         raise ValueError("JSON nesnesi bekleniyor.")
     app_id, repository = validate_app_repository(payload.get("app_id"), payload.get("repository"))
     app_name = payload.get("app_name")
+    package_name = payload.get("package_name")
     messages = payload.get("messages")
     if not isinstance(app_name, str) or not app_name.strip() or len(app_name) > 120:
         raise ValueError("app_name geçersiz.")
+    if package_name is not None:
+        if (
+            not isinstance(package_name, str)
+            or len(package_name) > 200
+            or not PACKAGE_PATTERN.fullmatch(package_name)
+        ):
+            raise ValueError("package_name geçersiz.")
+        app_name = f"{app_name.strip()} (package: {package_name})"
     if not isinstance(messages, list) or not messages or len(messages) > MAX_MESSAGES:
         raise ValueError("messages boş olamaz ve en fazla 20 ileti içerebilir.")
     normalized: list[dict[str, str]] = []
@@ -195,14 +228,20 @@ def _github_app_jwt() -> str:
     return f"{signing_input}.{_b64url(signed)}"
 
 
-def _create_github_installation_token() -> tuple[str, float]:
+def _create_github_installation_token(
+    permissions: dict[str, str] | None = None,
+    repositories: list[str] | None = None,
+) -> tuple[str, float]:
     if not GITHUB_APP_ID.isdigit() or not GITHUB_APP_INSTALLATION_ID.isdigit():
         raise RuntimeError("GitHub App ID veya installation ID geçersiz.")
     jwt = _github_app_jwt()
     endpoint = f"{GITHUB_API_BASE_URL}/app/installations/{GITHUB_APP_INSTALLATION_ID}/access_tokens"
     request = Request(
         endpoint,
-        data=b"{}",
+        data=json.dumps({
+            **({"permissions": permissions} if permissions else {}),
+            **({"repositories": repositories} if repositories else {}),
+        }).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {jwt}",
             "Accept": "application/vnd.github+json",
@@ -249,6 +288,30 @@ def get_github_read_token(force_refresh: bool = False) -> str:
         token, expiry = _create_github_installation_token()
         GITHUB_TOKEN_CACHE = token
         GITHUB_TOKEN_EXPIRES_AT = expiry
+        return token
+
+
+def get_github_write_token(
+    permissions: dict[str, str],
+    repository: str,
+    force_refresh: bool = False,
+) -> str:
+    if not github_app_configured():
+        raise RuntimeError("GitHub App yazma kimlik bilgileri VM'de yapılandırılmamış; salt-okunur token yazamaz.")
+    if not permissions or any(level != "write" for level in permissions.values()):
+        raise ValueError("GitHub yazma token kapsamı geçersiz.")
+    if repository not in ALLOWED_REPOSITORIES.values():
+        raise PermissionError("GitHub App yazma erişimi seçili uygulama repository'sine daraltılamadı.")
+    scope = (tuple(sorted(permissions.items())), repository)
+    with GITHUB_TOKEN_LOCK:
+        cached = GITHUB_SCOPED_TOKEN_CACHE.get(scope)
+        if not force_refresh and cached and cached[1] > time.time() + 300:
+            return cached[0]
+        token, expiry = _create_github_installation_token(
+            dict(scope[0]),
+            repositories=[repository.split("/", 1)[1]],
+        )
+        GITHUB_SCOPED_TOKEN_CACHE[scope] = (token, expiry)
         return token
 
 
@@ -323,11 +386,100 @@ def github_request(path: str, *, accept: str = "application/vnd.github+json", ma
     return raw
 
 
-def github_json(path: str) -> object:
+def github_write_request(
+    path: str,
+    *,
+    method: str,
+    body: dict,
+    permissions: dict[str, str],
+    accept: str = "application/vnd.github+json",
+    max_bytes: int = MAX_GITHUB_RESPONSE_BYTES,
+) -> bytes:
+    if method not in ("POST", "PATCH") or not path.startswith("/") or ".." in urlparse(path).path:
+        raise ValueError("GitHub API write request is invalid.")
+    if permissions not in ({"contents": "write"}, {"actions": "write"}):
+        raise ValueError("GitHub API write permission is not allowed.")
+    if not github_app_configured():
+        raise RuntimeError("GitHub App yazma kimlik bilgileri VM'de yapılandırılmamış.")
+    payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    if len(payload) > MAX_GITHUB_RESPONSE_BYTES:
+        raise ValueError("GitHub API request body exceeds the allowed size.")
+    repo_match = re.match(r"^/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/|$)", path)
+    if not repo_match:
+        raise ValueError("GitHub write request must be scoped to one repository.")
+    repository = repo_match.group(1)
+    token = get_github_write_token(permissions, repository)
+
+    def make_request(auth_token: str) -> Request:
+        return Request(
+            f"{GITHUB_API_BASE_URL}{path}",
+            data=payload,
+            headers={
+                "Authorization": "Bearer " + auth_token,
+                "Accept": accept,
+                "Content-Type": "application/json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "MyAppStore-AI-Developer/0.4",
+            },
+            method=method,
+        )
+
     try:
-        return json.loads(github_request(path).decode("utf-8"))
+        with urlopen(make_request(token), timeout=GITHUB_TIMEOUT_SECONDS) as response:
+            raw = response.read(max_bytes + 1)
+    except HTTPError as error:
+        if error.code == 401:
+            token = get_github_write_token(permissions, repository, force_refresh=True)
+            try:
+                with urlopen(make_request(token), timeout=GITHUB_TIMEOUT_SECONDS) as response:
+                    raw = response.read(max_bytes + 1)
+            except HTTPError as retry_error:
+                raise _github_http_error(retry_error) from retry_error
+            except (URLError, TimeoutError) as retry_error:
+                raise RuntimeError("GitHub API bağlantısı kurulamadı veya zaman aşımına uğradı.") from retry_error
+        else:
+            raise _github_http_error(error) from error
+    except (URLError, TimeoutError) as error:
+        raise RuntimeError("GitHub API bağlantısı kurulamadı veya zaman aşımına uğradı.") from error
+    if len(raw) > max_bytes:
+        raise RuntimeError("GitHub yanıtı izin verilen boyutu aştı.")
+    return raw
+
+
+def github_json(
+    path: str,
+    *,
+    method: str = "GET",
+    body: dict | None = None,
+    permissions: dict[str, str] | None = None,
+) -> object:
+    try:
+        raw = (
+            github_request(path)
+            if method == "GET"
+            else github_write_request(path, method=method, body=body or {}, permissions=permissions or {})
+        )
+        return json.loads(raw.decode("utf-8")) if raw else {}
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RuntimeError("GitHub geçerli JSON döndürmedi.") from error
+
+
+def github_api_request(path: str, **kwargs: object) -> bytes:
+    method = str(kwargs.pop("method", "GET"))
+    if method == "GET":
+        return github_request(
+            path,
+            accept=str(kwargs.get("accept", "application/vnd.github+json")),
+            max_bytes=int(kwargs.get("max_bytes", MAX_GITHUB_RESPONSE_BYTES)),
+        )
+    return github_write_request(
+        path,
+        method=method,
+        body=kwargs.get("body") if isinstance(kwargs.get("body"), dict) else {},
+        permissions=kwargs.get("permissions") if isinstance(kwargs.get("permissions"), dict) else {},
+        accept=str(kwargs.get("accept", "application/vnd.github+json")),
+        max_bytes=int(kwargs.get("max_bytes", MAX_GITHUB_RESPONSE_BYTES)),
+    )
 
 
 def safe_repo_file(repository: str, branch: str, path: str) -> dict | None:
@@ -425,6 +577,22 @@ def decode_job_logs(raw: bytes) -> str:
             raise RuntimeError("GitHub job log ZIP arşivi okunamadı.")
         return "\n".join(chunks)[-MAX_LOG_CHARS:]
     return raw.decode("utf-8", errors="replace")[-MAX_LOG_CHARS:]
+
+
+def decode_job_logs_with_status(raw: bytes) -> tuple[str, bool]:
+    text = decode_job_logs(raw)
+    if not raw.startswith(b"PK\x03\x04"):
+        return text, len(raw) < MAX_LOG_CHARS
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            log_entries = [
+                item for item in archive.infolist()
+                if not item.is_dir() and item.filename.lower().endswith((".txt", ".log"))
+            ]
+            complete = len(log_entries) <= 3 and sum(item.file_size for item in log_entries) <= MAX_LOG_CHARS
+            return text, complete and len(text) < MAX_LOG_CHARS
+    except (zipfile.BadZipFile, OSError):
+        return text, False
 
 
 def fetch_github_diagnostics(repository: str) -> dict:
@@ -544,16 +712,28 @@ def make_system_message(app_name: str, repository: str, diagnostics: dict | None
     )
 
 
-def call_nvidia(app_name: str, repository: str, messages: list[dict[str, str]], diagnostics: dict | None = None) -> dict:
+def call_nvidia(
+    app_name: str,
+    repository: str,
+    messages: list[dict[str, str]],
+    diagnostics: dict | None = None,
+    *,
+    system_message_override: str | None = None,
+    max_tokens: int = 1800,
+    max_reply_chars: int = MAX_REPLY_CHARS,
+) -> dict:
     if not NVIDIA_API_KEY or not NVIDIA_MODEL:
         raise RuntimeError("NVIDIA_API_KEY ve NVIDIA_MODEL sunucuda yapılandırılmalı.")
-    request_messages = [{"role": "system", "content": make_system_message(app_name, repository, diagnostics)}]
+    request_messages = [{
+        "role": "system",
+        "content": system_message_override or make_system_message(app_name, repository, diagnostics),
+    }]
     request_messages.extend(messages)
     request_body = {
         "model": NVIDIA_MODEL,
         "messages": request_messages,
         "temperature": 0.2,
-        "max_tokens": 1800,
+        "max_tokens": max_tokens,
         "stream": False,
     }
     request = Request(
@@ -589,11 +769,37 @@ def call_nvidia(app_name: str, repository: str, messages: list[dict[str, str]], 
         return {
             "id": str(data.get("id", ""))[:120],
             "model": str(data.get("model", NVIDIA_MODEL))[:160],
-            "reply": reply[:MAX_REPLY_CHARS],
+            "reply": reply[:max_reply_chars],
             "usage": data.get("usage") if isinstance(data.get("usage"), dict) else None,
         }
     finally:
         UPSTREAM_SLOTS.release()
+
+
+def call_nvidia_completion(messages: list[dict[str, str]], max_tokens: int) -> str:
+    if not messages or messages[0].get("role") != "system":
+        raise ValueError("AI Developer system instruction is required.")
+    result = call_nvidia(
+        "My App Store AI Developer",
+        "",
+        messages[1:],
+        system_message_override=messages[0]["content"],
+        max_tokens=max_tokens,
+        max_reply_chars=80_000,
+    )
+    return result["reply"]
+
+
+OPERATIONS = DeveloperOperations(
+    allowed_repositories=ALLOWED_REPOSITORIES,
+    api_json=github_json,
+    api_request=github_api_request,
+    nvidia_completion=call_nvidia_completion,
+    state_database=STATE_DATABASE,
+    decode_logs=decode_job_logs_with_status,
+    fetch_source_files=fetch_repository_files,
+    redact=redact_secrets,
+)
 
 
 def json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict) -> None:
@@ -608,7 +814,7 @@ def json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict) -
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "MyAppStoreAIDeveloper/0.2"
+    server_version = "MyAppStoreAIDeveloper/0.4"
 
     def log_message(self, fmt: str, *args: object) -> None:
         print(
@@ -632,6 +838,27 @@ class Handler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise ValueError("Geçerli UTF-8 JSON gerekli.") from error
 
+    def operation_response(self, operation: Callable[[], dict | list], success_status: int = 200) -> None:
+        try:
+            result = operation()
+            return json_response(self, success_status, {"ok": True, "result": result})
+        except OperationConflict as error:
+            return json_response(self, 409, {"error": str(error)})
+        except OperationForbidden as error:
+            return json_response(self, 403, {"error": str(error)})
+        except BadOperationRequest as error:
+            return json_response(self, 400, {"error": str(error)})
+        except BlockingIOError as error:
+            return json_response(self, 503, {"error": str(error)})
+        except OperationError as error:
+            return json_response(self, error.status_code, {"error": str(error)})
+        except (ValueError, PermissionError) as error:
+            return json_response(self, 400 if isinstance(error, ValueError) else 403, {"error": str(error)})
+        except RuntimeError as error:
+            return json_response(self, 502, {"error": str(error)})
+        except Exception:
+            return json_response(self, 500, {"error": "AI Developer operation failed; no success was recorded."})
+
     def do_GET(self) -> None:
         if not self.authorized():
             return json_response(self, 401, {"error": "unauthorized"})
@@ -640,10 +867,11 @@ class Handler(BaseHTTPRequestHandler):
             return json_response(self, 200, {
                 "ok": True,
                 "service": "ai-developer",
-                "phase": 3,
+                "phase": 5,
                 "provider": "nvidia-nim",
                 "provider_configured": bool(NVIDIA_API_KEY and NVIDIA_MODEL),
                 "github_read_configured": github_read_configured(),
+                "github_app_configured": github_app_configured(),
                 "model": NVIDIA_MODEL or None,
                 "allowed_app_count": len(ALLOWED_REPOSITORIES),
             })
@@ -651,40 +879,113 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 params = parse_qs(parsed.query)
                 app_id = params.get("app_id", [""])[0]
-                repository = ALLOWED_REPOSITORIES.get(app_id)
-                if repository is None:
-                    return json_response(self, 403, {"error": "Bu uygulama için repository erişimi tanımlanmamış."})
+                repository = params.get("repository", [""])[0]
+                app_id, repository = validate_app_repository(app_id, repository)
                 return json_response(self, 200, {"ok": True, "diagnostics": fetch_github_diagnostics(repository)})
             except RuntimeError as error:
                 return json_response(self, 502, {"error": str(error)})
+            except PermissionError as error:
+                return json_response(self, 403, {"error": str(error)})
+            except ValueError as error:
+                return json_response(self, 400, {"error": str(error)})
             except Exception:
                 return json_response(self, 500, {"error": "GitHub diagnostics beklenmeyen bir hata verdi."})
+        if parsed.path == "/v1/workflows":
+            params = parse_qs(parsed.query)
+            app_id = params.get("app_id", [""])[0]
+            repository = params.get("repository", [""])[0]
+            return self.operation_response(
+                lambda: OPERATIONS.list_safe_workflows(app_id, repository)
+            )
+        if parsed.path == "/v1/proposals":
+            params = parse_qs(parsed.query)
+            app_id = params.get("app_id", [""])[0]
+            repository = params.get("repository", [""])[0]
+            return self.operation_response(
+                lambda: OPERATIONS.list_proposals(app_id, repository)
+            )
+        if parsed.path.startswith("/v1/proposals/"):
+            proposal_id = parsed.path.removeprefix("/v1/proposals/")
+            params = parse_qs(parsed.query)
+            app_id = params.get("app_id", [""])[0]
+            repository = params.get("repository", [""])[0]
+            branch = params.get("branch", [""])[0]
+            return self.operation_response(
+                lambda: OPERATIONS.get_proposal(proposal_id, app_id, repository, branch)
+            )
+        if parsed.path == "/v1/builds":
+            params = parse_qs(parsed.query)
+            app_id = params.get("app_id", [""])[0]
+            repository = params.get("repository", [""])[0]
+            return self.operation_response(
+                lambda: OPERATIONS.list_builds(app_id, repository)
+            )
+        if parsed.path.startswith("/v1/builds/"):
+            task_id = parsed.path.removeprefix("/v1/builds/")
+            params = parse_qs(parsed.query)
+            app_id = params.get("app_id", [""])[0]
+            repository = params.get("repository", [""])[0]
+            branch = params.get("branch", [""])[0]
+            return self.operation_response(
+                lambda: OPERATIONS.get_build(task_id, app_id, repository, branch)
+            )
         return json_response(self, 404, {"error": "not_found"})
 
     def do_POST(self) -> None:
         if not self.authorized():
             return json_response(self, 401, {"error": "unauthorized"})
-        if self.path != "/v1/chat":
-            return json_response(self, 404, {"error": "not_found"})
         try:
-            app_id, app_name, repository, messages = validate_chat_payload(self.read_json())
-            diagnostics = fetch_github_diagnostics(repository) if github_read_configured() else None
-            result = call_nvidia(app_name, repository, messages, diagnostics)
-            return json_response(self, 200, {
-                "ok": True,
-                "phase": 3 if diagnostics is not None else 1,
-                "app_id": app_id,
-                "repository": repository,
-                "diagnostics_state": "loaded" if diagnostics is not None else "not_configured",
-                "diagnostics_summary": {
-                    "run_id": diagnostics.get("run", {}).get("id") if diagnostics else None,
-                    "conclusion": diagnostics.get("run", {}).get("conclusion") if diagnostics else None,
-                    "branch": diagnostics.get("branch") if diagnostics else None,
-                    "job_count": len(diagnostics.get("jobs", [])) if diagnostics else 0,
-                    "file_count": len(diagnostics.get("files", [])) if diagnostics else 0,
-                },
-                **result,
-            })
+            if self.path == "/v1/chat":
+                app_id, app_name, repository, messages = validate_chat_payload(self.read_json())
+                diagnostics = fetch_github_diagnostics(repository) if github_read_configured() else None
+                result = call_nvidia(app_name, repository, messages, diagnostics)
+                return json_response(self, 200, {
+                    "ok": True,
+                    "phase": 3 if diagnostics is not None else 1,
+                    "app_id": app_id,
+                    "repository": repository,
+                    "diagnostics_state": "loaded" if diagnostics is not None else "not_configured",
+                    "diagnostics_summary": {
+                        "run_id": diagnostics.get("run", {}).get("id") if diagnostics else None,
+                        "conclusion": diagnostics.get("run", {}).get("conclusion") if diagnostics else None,
+                        "branch": diagnostics.get("branch") if diagnostics else None,
+                        "job_count": len(diagnostics.get("jobs", [])) if diagnostics else 0,
+                        "file_count": len(diagnostics.get("files", [])) if diagnostics else 0,
+                    },
+                    **result,
+                })
+            payload = self.read_json()
+            if not isinstance(payload, dict):
+                raise ValueError("JSON object expected.")
+            if self.path == "/v1/proposals":
+                app_id, app_name, repository, messages = validate_chat_payload(payload)
+                return self.operation_response(
+                    lambda: OPERATIONS.create_proposal(app_id, app_name, repository, messages),
+                    success_status=201,
+                )
+            parts = urlparse(self.path).path.strip("/").split("/")
+            if len(parts) == 4 and parts[:2] == ["v1", "proposals"] and parts[3] in ("approve", "reject"):
+                proposal_id = parts[2]
+                operation = (
+                    OPERATIONS.approve_proposal if parts[3] == "approve"
+                    else OPERATIONS.reject_proposal
+                )
+                return self.operation_response(lambda: operation(
+                    proposal_id,
+                    payload.get("app_id"),
+                    payload.get("repository"),
+                    payload.get("branch"),
+                ))
+            if self.path == "/v1/builds/dispatch":
+                return self.operation_response(lambda: OPERATIONS.dispatch_build(
+                    payload.get("app_id"),
+                    payload.get("repository"),
+                    payload.get("proposal_id"),
+                    payload.get("branch"),
+                    payload.get("workflow_id"),
+                    payload.get("dispatch_key"),
+                ), success_status=202)
+            return json_response(self, 404, {"error": "not_found"})
         except PermissionError as error:
             return json_response(self, 403, {"error": str(error)})
         except ValueError as error:

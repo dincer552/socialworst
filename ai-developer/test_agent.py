@@ -32,6 +32,20 @@ class PayloadValidationTests(unittest.TestCase):
         self.assertEqual((app_id, app_name, repository), ("tv-remote", "TV Kumanda", "dincer552/tv-apk"))
         self.assertEqual(messages[-1]["role"], "user")
 
+    def test_catalog_package_name_is_included_in_the_selected_app_context(self):
+        payload = self.valid_payload()
+        payload["package_name"] = "com.dincer552.tvremote"
+        app_id, app_name, repository, _ = agent.validate_chat_payload(payload)
+        self.assertEqual(app_id, "tv-remote")
+        self.assertEqual(app_name, "TV Kumanda (package: com.dincer552.tvremote)")
+        self.assertEqual(repository, "dincer552/tv-apk")
+
+    def test_invalid_package_name_is_rejected(self):
+        payload = self.valid_payload()
+        payload["package_name"] = "other app"
+        with self.assertRaisesRegex(ValueError, "package_name"):
+            agent.validate_chat_payload(payload)
+
     def test_cannot_switch_to_another_repository(self):
         payload = self.valid_payload()
         payload["repository"] = "dincer552/socialworst"
@@ -249,12 +263,18 @@ class GitHubAppTokenTests(unittest.TestCase):
         self.cache = (
             agent.GITHUB_TOKEN_CACHE,
             agent.GITHUB_TOKEN_EXPIRES_AT,
+            agent.GITHUB_SCOPED_TOKEN_CACHE,
         )
         agent.GITHUB_TOKEN_CACHE = ""
         agent.GITHUB_TOKEN_EXPIRES_AT = 0.0
+        agent.GITHUB_SCOPED_TOKEN_CACHE = {}
 
     def tearDown(self):
-        agent.GITHUB_TOKEN_CACHE, agent.GITHUB_TOKEN_EXPIRES_AT = self.cache
+        (
+            agent.GITHUB_TOKEN_CACHE,
+            agent.GITHUB_TOKEN_EXPIRES_AT,
+            agent.GITHUB_SCOPED_TOKEN_CACHE,
+        ) = self.cache
 
     def http_error(self, code, message, headers):
         error = HTTPError(
@@ -292,11 +312,18 @@ class GitHubAppTokenTests(unittest.TestCase):
                 return json.dumps({"token": "installation-token", "expires_at": expires}).encode()
 
         urlopen_mock.return_value = FakeResponse()
-        token, expiry = agent._create_github_installation_token()
+        token, expiry = agent._create_github_installation_token(
+            {"contents": "write"},
+            repositories=["dyssh"],
+        )
         self.assertEqual(token, "installation-token")
         self.assertGreater(expiry, time.time())
         request = urlopen_mock.call_args.args[0]
         self.assertEqual(request.full_url, "https://api.github.com/app/installations/456/access_tokens")
+        self.assertEqual(
+            json.loads(request.data.decode()),
+            {"permissions": {"contents": "write"}, "repositories": ["dyssh"]},
+        )
         self.assertEqual(request.get_header("Authorization"), "Bearer signed-jwt")
 
     def test_refreshes_before_cached_token_expires(self):
@@ -394,7 +421,8 @@ class GitHubAppTokenTests(unittest.TestCase):
         ),
     )
     def test_builds_short_lived_app_jwt(self, _lstat, run_mock, _configured):
-        token = agent._github_app_jwt()
+        with patch.object(agent.Path, "is_absolute", return_value=True):
+            token = agent._github_app_jwt()
         claims = json.loads(urlsafe_b64decode(token.split(".")[1] + "=="))
         self.assertEqual(claims["iss"], "123")
         self.assertLessEqual(claims["exp"] - claims["iat"], 600)
@@ -424,7 +452,8 @@ class GitHubAppTokenTests(unittest.TestCase):
         return_value=SimpleNamespace(st_mode=agent.stat.S_IFREG | 0o640, st_uid=0),
     )
     def test_secure_root_owned_pem_is_accepted(self, _lstat):
-        self.assertTrue(agent.github_app_configured())
+        with patch.object(agent.Path, "is_absolute", return_value=True):
+            self.assertTrue(agent.github_app_configured())
 
     @patch.object(agent, "GITHUB_APP_ID", "123")
     @patch.object(agent, "GITHUB_APP_INSTALLATION_ID", "456")
@@ -434,7 +463,8 @@ class GitHubAppTokenTests(unittest.TestCase):
         return_value=SimpleNamespace(st_mode=agent.stat.S_IFLNK | 0o777, st_uid=0),
     )
     def test_symlink_pem_is_not_reported_as_configured(self, _lstat):
-        self.assertFalse(agent.github_app_configured())
+        with patch.object(agent.Path, "is_absolute", return_value=True):
+            self.assertFalse(agent.github_app_configured())
 
     def test_all_current_store_apps_have_individual_repository_scope(self):
         raw = (
@@ -449,6 +479,35 @@ class GitHubAppTokenTests(unittest.TestCase):
             agent.load_allowed_repositories(raw)["instaviewer"],
             "dincer552/instaviewer"
         )
+
+    def test_write_token_is_scoped_to_one_allowed_repository(self):
+        expiry = agent.time.time() + 3600
+        with patch.object(agent, "github_app_configured", return_value=True), \
+             patch.object(agent, "ALLOWED_REPOSITORIES", {"dyssh": "dincer552/dyssh"}), \
+             patch.object(
+                 agent,
+                 "_create_github_installation_token",
+                 return_value=("scoped-token", expiry),
+             ) as create_token:
+            self.assertEqual(
+                agent.get_github_write_token(
+                    {"contents": "write"}, "dincer552/dyssh"
+                ),
+                "scoped-token",
+            )
+        create_token.assert_called_once_with(
+            {"contents": "write"}, repositories=["dyssh"]
+        )
+
+    def test_write_token_rejects_repository_outside_catalog(self):
+        with patch.object(agent, "github_app_configured", return_value=True), \
+             patch.object(agent, "ALLOWED_REPOSITORIES", {"dyssh": "dincer552/dyssh"}), \
+             patch.object(agent, "_create_github_installation_token") as create_token:
+            with self.assertRaises(PermissionError):
+                agent.get_github_write_token(
+                    {"contents": "write"}, "attacker/other-repo"
+                )
+        create_token.assert_not_called()
 
 
 if __name__ == "__main__":

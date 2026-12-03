@@ -1,6 +1,6 @@
 # My App Store AI Developer
 
-Status: **The Phase 1–3 read-only foundation exists. On `feature/ai-developer-phases-3-6`, GitHub App-only diagnostics authentication, secure PEM readiness checks, and GitHub error handling have been corrected; all 30 mocked gateway tests pass. Android connection settings now default to the documented gateway URL and support an unsaved, short-timeout health test; Android unit tests and local debug/unsigned-release APK builds pass. GitHub App credentials, VM deployment, live GitHub/NVIDIA/Cloudflare checks, and physical-device acceptance are not verified. Phases 4–6 (code-change review/write flow, build repair loop, and device acceptance) are not implemented.**
+Status: **Phases 1–3 are implemented. The current working tree adds the Phase 4 proposal/diff/explicit-approval flow and Phase 5 safe Actions dispatch/status UI, with app-scoped task/history storage and mocked tests. All 45 gateway/operation tests and Android `testDebugUnitTest` + `assembleDebug` pass locally. GitHub App installation/permissions, VM deployment, live GitHub/NVIDIA/Cloudflare operation, and physical-device acceptance are not verified. No commit, push, live write, Actions dispatch, or release has been performed.**
 
 This document is the implementation source of truth for the AI Developer feature. Work is delivered in small, independently testable phases. The Android app remains a lightweight client; inference runs on NVIDIA-hosted NIM endpoints, not on the Azure VM.
 
@@ -61,7 +61,7 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 
 ### Phase 2 — Android chat UI
 - [x] Add the screenshot-matched AI Developer panel to the selected app detail page.
-- [x] Implement per-app in-memory conversation state, loading/error states, and quick-action chips. IME behavior still needs device verification.
+- [x] Implement per-app encrypted conversation/history storage, loading/error states, and quick-action chips. IME behavior still needs device verification.
 - [x] Add a dedicated HTTPS gateway URL/token configuration flow using Android Keystore encryption. Do not place the NVIDIA key on Android.
 - [x] Keep chat context scoped to the selected catalog app and its exact repository; the selected app ID determines the server-side repository allowlist entry.
 - [x] Route the app-detail GitHub build card through the authenticated AI gateway instead of direct unauthenticated Android-to-GitHub API requests.
@@ -69,8 +69,8 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [ ] Add focused AI client/UI tests, verify keyboard/IME behavior on a physical device, and confirm existing store flows remain unchanged.
 - [x] Add a PR-only `assembleDebug` + artifact-upload workflow so the `.debug` package can be installed alongside the production Store without replacing it.
 - [ ] Verify the new debug artifact upload in GitHub Actions and install it on the physical device.
-- [x] Default the gateway URL to `https://ai.dinceryuk.com`, explain the missing access-token state, and add an 8/10-second connection test that does not save credentials; validate root-only HTTPS URL rules with Android unit tests.
-- [ ] Confirm the configured URL/token and health response on a physical Android device. The workspace cannot resolve `ai.dinceryuk.com`; no live connection result is claimed.
+- [x] Default the gateway URL to `https://ai.dinceryuksek.com`, explain the missing access-token state, and add an 8/10-second connection test that does not save credentials; validate root-only HTTPS URL rules with Android unit tests.
+- [ ] Confirm the configured URL/token and health response on a physical Android device. The workspace cannot resolve `ai.dinceryuksek.com`; no live connection result is claimed.
 
 ### Phase 3 — GitHub read-only diagnostics
 - [x] Add GitHub App authentication using an RSA private key stored only on the VM; mint installation tokens and refresh them automatically before expiry. A static fine-grained `GITHUB_READ_TOKEN` remains an optional fallback.
@@ -90,28 +90,33 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - [x] Fix GitHub App-only diagnostics so a static `GITHUB_READ_TOKEN` is not required; validate PEM type/owner/mode, expiry/cache behavior, 401 refresh, 403/rate-limit errors, and access-log redaction with mocked tests (30 gateway tests pass locally).
 
 ### Phase 4 — proposed code changes
-- [ ] Generate patch files in an isolated workspace/branch.
-- [ ] Validate file paths and reject secrets, workflow privilege escalation, or edits outside the selected repo.
-- [ ] Display changed-file list and unified diff in Android.
-- [ ] Require explicit approval before creating commits or pull requests.
-- [ ] Never merge automatically.
-- [ ] Add persistent app-scoped task IDs, staged patch integrity checks, safe rollback, and constrained file operations. No such write endpoint is enabled.
+- [x] Generate proposals from live GitHub tree/file contents and store the exact diff before any write.
+- [x] Validate file paths, reject secrets and protected workflow/signing/config files, and bind every task to the selected catalog app/repository.
+- [x] Display the file list and unified diff in Android before approval.
+- [x] Require explicit user confirmation before creating a commit on a unique `ai-developer/<app>-<id>` branch; recheck the base branch SHA before writing.
+- [x] Never merge, open a PR, or release automatically.
+- [x] Store proposals and audit events in SQLite; expose app-scoped proposal history for recovery.
+- [ ] Verify the GitHub App installation has `Contents: write` and test a real approved commit after the backend is deployed.
 
 ### Phase 5 — build and release loop
-- [ ] Start or monitor GitHub Actions for the approved branch/PR.
-- [ ] Read complete job logs and report the exact failing step.
+- [x] List only manually dispatchable workflows that pass the server-side release/signing/privilege filter.
+- [x] Dispatch Actions only on an approved proposal branch after a separate confirmation; mint a repository-scoped `Actions: write` token.
+- [x] Poll the matching workflow run and display status, failed steps, log excerpts, and an explicit note when logs are incomplete.
 - [ ] Allow retry of failed jobs only when the user asks.
 - [ ] Release only after explicit user confirmation and successful checks.
 - [ ] Preserve existing OIDC signing and release/catalog format.
-- [ ] Add explicit user approval for dispatch/retry and a correction-patch review cycle. Existing gateway remains read-only.
+- [x] Require a separate build confirmation; release/signing workflows remain excluded.
+- [ ] Add an explicit correction-patch review cycle after a failed build.
+- [ ] Verify real Actions permissions, dispatch, polling, and log retrieval.
 
 ### Phase 6 — device acceptance and operations
-- [ ] Verify two apps cannot read or modify one another's sessions/tasks.
+- [x] Scope proposal/build queries and Android chat/operation history to the selected app; mocked tests reject cross-app task/history access.
 - [ ] Test network loss, expired auth, NVIDIA rate limits, malformed responses, and large logs.
 - [ ] Measure actual VM CPU/RAM usage under idle and concurrent requests.
 - [ ] Verify no provider key or GitHub credential appears in APK, app logs, server logs, or task output.
 - [ ] Test on the user's Android device.
-- [ ] Test persistent task recovery, narrow-screen diff review, IME behavior, and preservation of existing Store flows.
+- [x] Recover pending proposals and recent build status from the app-scoped gateway store after reopening a detail page.
+- [ ] Test narrow-screen diff review, IME behavior, and preservation of existing Store flows.
 - [x] Run Android unit tests and produce local debug and unsigned release APKs on this feature branch. Physical-device acceptance remains pending.
 
 ## Current repository baseline
@@ -119,7 +124,7 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - `StoreActivity.kt` builds the app list and opens `StoreAppDetailsDialog`; this is the UI integration point.
 - App-detail build status now calls the authenticated `/v1/diagnostics` endpoint through `AiDeveloperClient`; the old direct, unauthenticated `GithubBuildStatusClient` is no longer used by the detail page.
 - `cloud-agent/agent.py` currently calls the OpenAI Responses API and only proposes fixed VM diagnostics actions. Keep its existing behavior intact.
-- `ai-developer/agent.py` is the NVIDIA gateway with app-scoped, read-only GitHub diagnostics. It mints/refreshes GitHub App installation tokens when App credentials are configured. Diagnostics must use `github_read_configured()` so GitHub App-only setup does not require the static-token fallback. The gateway still cannot write repositories, dispatch builds, execute arbitrary shell commands, or access the signing service.
+- `ai-developer/agent.py` is the NVIDIA gateway with app-scoped GitHub diagnostics, proposal review, explicit-approval branch commits, and separately approved Actions dispatch/status. Write tokens are GitHub App-only, permission-scoped, and restricted to the selected catalog repository. Static read tokens cannot write; arbitrary shell, merge, release, and signer access remain unavailable.
 - `signing-service/` is the central APK signer. Preserve its package/key/OIDC boundaries.
 - `build-apk.yml` runs unit tests, builds, and signs/publishes only from `main`; feature branches and pull requests do not publish a release.
 
@@ -128,6 +133,7 @@ The UI must remain usable on narrow Android screens, support keyboard/IME scroll
 - 2026-12-01: Created `feature/ai-developer-phases-3-6`. Fixed the diagnostics guard to accept GitHub App-only configuration, consolidated GitHub 401/403/rate-limit handling, and added mock coverage for JWT/token minting, cache refresh, App-only diagnostics, static fallback, and API errors. Added a least-privilege feature-branch validation workflow. GitHub Actions run [46653559681](https://github.com/dincer552/socialworst/actions/runs/46653559681) passed gateway tests, Android unit tests, debug and unsigned release builds, and APK artifact upload.
 - 2026-12-01: Local verification passed: 30 Python gateway tests, Android `testDebugUnitTest`, `assembleDebug`, and `assembleRelease`. APKs are unsigned/release-safe; no VM deployment, GitHub App live test, NVIDIA request, Cloudflare route check, physical-device test, signer change, or release was performed. The public AI gateway hostname did not resolve from this workspace.
 - 2026-12-01: Android connection UX now uses the documented gateway URL as the default, shows that a gateway access token is required when none is saved, can test credentials before saving with a short health timeout, and reports DNS/TLS/timeout errors in Turkish. Added unit coverage for HTTPS URL validation. Android unit tests and debug/unsigned release APK builds pass locally. Actual device preferences, VM health, and gateway DNS remain unverified.
+- 2026-12-03: Added app-scoped proposal/diff review, explicit isolated-branch commit approval, separate safe Actions workflow approval/dispatch, build polling/log status, proposal/build recovery APIs, encrypted per-app Android chat/operation history, and package-name context from the catalog. All 45 mocked gateway/operation tests plus Android `testDebugUnitTest` and `assembleDebug` passed locally. No VM deployment, live GitHub App operation, push, Actions dispatch, or physical-device test was performed.
 - 2026-12-01: Pushed Android connection UX updates as `4eab433` on the feature branch. GitHub Actions run [46656488674](https://github.com/dincer552/socialworst/actions/runs/46656488674) passed gateway tests, Android unit tests, debug/unsigned release builds, and uploaded both APKs.
 - 2026-12-01: Rechecked continuation request at `90cda54190f5e2363a151f086f82b02e906b5904`: worktree was clean, the feature branch matched origin, and `main` remained at `1961cab`. Gateway DNS still does not resolve in this workspace; GitHub CLI cannot access `dincer552/VM-KONTROL`. Re-ran 30 gateway tests plus Android unit tests/debug/release builds successfully. No live VM, GitHub App, NVIDIA, Cloudflare, or physical-device checks are possible with the available access; no phases 4–6 write/dispatch capability is enabled.
 

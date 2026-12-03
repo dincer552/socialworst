@@ -26,11 +26,112 @@ data class AiDeveloperMessage(
     val content: String
 )
 
+data class AiDeveloperProposal(
+    val proposalId: String,
+    val appId: String,
+    val repository: String,
+    val baseBranch: String,
+    val targetBranch: String,
+    val summary: String,
+    val files: List<String>,
+    val diff: String,
+    val status: String,
+    val commitSha: String?,
+    val commitUrl: String?
+)
+
+data class AiDeveloperWorkflow(
+    val id: Long,
+    val name: String,
+    val path: String
+)
+
+data class AiDeveloperBuildJob(
+    val name: String,
+    val status: String,
+    val conclusion: String?,
+    val failedSteps: List<String>,
+    val logExcerpt: String?,
+    val logsComplete: Boolean,
+    val logsNote: String?,
+    val logError: String?
+)
+
+data class AiDeveloperBuild(
+    val taskId: String,
+    val repository: String,
+    val branch: String,
+    val commitSha: String,
+    val workflowName: String,
+    val runId: Long?,
+    val status: String,
+    val conclusion: String?,
+    val htmlUrl: String?,
+    val message: String?,
+    val error: String?,
+    val jobs: List<AiDeveloperBuildJob>
+)
+
+object AiDeveloperConversationStore {
+    private const val PREFS = "ai_developer_conversations"
+
+    fun loadOperations(context: Context, appId: String): List<String> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("$appId.operations", null) ?: return emptyList()
+        return try {
+            val array = JSONArray(AiDeveloperSettings.decryptFromStorage(raw))
+            (0 until array.length()).map { array.optString(it) }
+                .filter { it.isNotBlank() }
+                .takeLast(20)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveOperations(context: Context, appId: String, operations: List<String>) {
+        val array = JSONArray()
+        operations.takeLast(20).forEach { array.put(it) }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("$appId.operations", AiDeveloperSettings.encryptForStorage(array.toString()))
+            .apply()
+    }
+
+    fun load(context: Context, appId: String): List<AiDeveloperMessage> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(appId, null) ?: return emptyList()
+        return try {
+            val array = JSONArray(AiDeveloperSettings.decryptFromStorage(raw))
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val role = item.optString("role")
+                val content = item.optString("content")
+                if (role in setOf("user", "assistant") && content.isNotBlank()) {
+                    AiDeveloperMessage(role, content)
+                } else {
+                    null
+                }
+            }.takeLast(40)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun save(context: Context, appId: String, messages: List<AiDeveloperMessage>) {
+        val array = JSONArray()
+        messages.takeLast(40).forEach { message ->
+            array.put(JSONObject().put("role", message.role).put("content", message.content))
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(appId, AiDeveloperSettings.encryptForStorage(array.toString()))
+            .apply()
+    }
+}
+
 object AiDeveloperSettings {
     private const val PREFS = "ai_developer_settings"
     private const val KEY_ALIAS = "my_app_store_ai_developer_token_key"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    const val DEFAULT_BASE_URL = "https://ai.dinceryuk.com"
+    const val DEFAULT_BASE_URL = "https://ai.dinceryuksek.com"
 
     fun baseUrl(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -62,14 +163,7 @@ object AiDeveloperSettings {
         val encrypted = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString("access_token", null) ?: return ""
         return try {
-            val bytes = Base64.decode(encrypted, Base64.NO_WRAP)
-            require(bytes.size > 12)
-            val iv = bytes.copyOfRange(0, 12)
-            val ciphertext = bytes.copyOfRange(12, bytes.size)
-            Cipher.getInstance(TRANSFORMATION).run {
-                init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-                String(doFinal(ciphertext), Charsets.UTF_8)
-            }
+            decryptFromStorage(encrypted)
         } catch (_: Exception) {
             ""
         }
@@ -82,13 +176,29 @@ object AiDeveloperSettings {
     fun save(context: Context, url: String, token: String) {
         val normalizedUrl = normalizeBaseUrl(url)
         require(token.isNotBlank()) { "AI erişim token'ı gerekli." }
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val encrypted = cipher.iv + cipher.doFinal(token.trim().toByteArray(Charsets.UTF_8))
+        val encrypted = encryptForStorage(token.trim())
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("base_url", normalizedUrl)
-            .putString("access_token", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putString("access_token", encrypted)
             .apply()
+    }
+
+    internal fun encryptForStorage(value: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val encrypted = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(encrypted, Base64.NO_WRAP)
+    }
+
+    internal fun decryptFromStorage(value: String): String {
+        val bytes = Base64.decode(value, Base64.NO_WRAP)
+        require(bytes.size > 12)
+        val iv = bytes.copyOfRange(0, 12)
+        val ciphertext = bytes.copyOfRange(12, bytes.size)
+        return Cipher.getInstance(TRANSFORMATION).run {
+            init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(doFinal(ciphertext), Charsets.UTF_8)
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -130,7 +240,7 @@ object AiDeveloperClient {
         messages: List<AiDeveloperMessage>
     ): String = withContext(Dispatchers.IO) {
         val messageArray = JSONArray()
-        messages.forEach { message ->
+        boundedMessages(messages).forEach { message ->
             messageArray.put(JSONObject()
                 .put("role", message.role)
                 .put("content", message.content))
@@ -138,6 +248,7 @@ object AiDeveloperClient {
         val payload = JSONObject()
             .put("app_id", app.id)
             .put("app_name", app.name)
+            .put("package_name", app.packageName)
             .put("repository", app.repository)
             .put("messages", messageArray)
         val response = request(context, "/v1/chat", payload)
@@ -161,6 +272,217 @@ object AiDeveloperClient {
         }
     }
 
+    suspend fun createProposal(
+        context: Context,
+        app: StoreAppListing,
+        messages: List<AiDeveloperMessage>
+    ): AiDeveloperProposal = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("app_id", app.id)
+            .put("app_name", app.name)
+            .put("package_name", app.packageName)
+            .put("repository", app.repository)
+            .put("messages", messages.filter { it.role == "user" }.takeLast(6).toJsonArray())
+        parseProposal(
+            request(context, "/v1/proposals", payload).getJSONObject("result")
+        )
+    }
+
+    suspend fun approveProposal(
+        context: Context,
+        app: StoreAppListing,
+        proposal: AiDeveloperProposal
+    ): AiDeveloperProposal = withContext(Dispatchers.IO) {
+        val payload = proposalActionPayload(app, proposal)
+        parseProposal(
+            request(
+                context,
+                "/v1/proposals/${android.net.Uri.encode(proposal.proposalId)}/approve",
+                payload
+            ).getJSONObject("result")
+        )
+    }
+
+    suspend fun rejectProposal(
+        context: Context,
+        app: StoreAppListing,
+        proposal: AiDeveloperProposal
+    ): AiDeveloperProposal = withContext(Dispatchers.IO) {
+        val payload = proposalActionPayload(app, proposal)
+        parseProposal(
+            request(
+                context,
+                "/v1/proposals/${android.net.Uri.encode(proposal.proposalId)}/reject",
+                payload
+            ).getJSONObject("result")
+        )
+    }
+
+    suspend fun listSafeWorkflows(
+        context: Context,
+        app: StoreAppListing
+    ): List<AiDeveloperWorkflow> = withContext(Dispatchers.IO) {
+        val response = request(
+            context,
+            "/v1/workflows?app_id=${android.net.Uri.encode(app.id)}" +
+                "&repository=${android.net.Uri.encode(app.repository)}",
+            null
+        ).getJSONObject("result")
+        val workflows = response.optJSONArray("workflows") ?: JSONArray()
+        (0 until workflows.length()).mapNotNull { index ->
+            val item = workflows.optJSONObject(index) ?: return@mapNotNull null
+            val id = item.optLong("id")
+            val name = item.optString("name")
+            if (id > 0L && name.isNotBlank()) {
+                AiDeveloperWorkflow(id, name, item.optString("path"))
+            } else {
+                null
+            }
+        }
+    }
+
+    suspend fun listProposals(
+        context: Context,
+        app: StoreAppListing
+    ): List<AiDeveloperProposal> = withContext(Dispatchers.IO) {
+        val path = "/v1/proposals?app_id=${android.net.Uri.encode(app.id)}" +
+            "&repository=${android.net.Uri.encode(app.repository)}"
+        val items = request(context, path, null).getJSONArray("result")
+        (0 until items.length()).mapNotNull { index ->
+            items.optJSONObject(index)?.let(::parseProposal)
+        }
+    }
+
+    suspend fun fetchProposal(
+        context: Context,
+        app: StoreAppListing,
+        proposal: AiDeveloperProposal
+    ): AiDeveloperProposal = withContext(Dispatchers.IO) {
+        val path = "/v1/proposals/${android.net.Uri.encode(proposal.proposalId)}" +
+            "?app_id=${android.net.Uri.encode(app.id)}" +
+            "&repository=${android.net.Uri.encode(app.repository)}" +
+            "&branch=${android.net.Uri.encode(proposal.targetBranch)}"
+        parseProposal(request(context, path, null).getJSONObject("result"))
+    }
+
+    suspend fun listBuilds(
+        context: Context,
+        app: StoreAppListing
+    ): List<AiDeveloperBuild> = withContext(Dispatchers.IO) {
+        val path = "/v1/builds?app_id=${android.net.Uri.encode(app.id)}" +
+            "&repository=${android.net.Uri.encode(app.repository)}"
+        val items = request(context, path, null).getJSONArray("result")
+        (0 until items.length()).mapNotNull { index ->
+            items.optJSONObject(index)?.let(::parseBuild)
+        }
+    }
+
+    suspend fun dispatchBuild(
+        context: Context,
+        app: StoreAppListing,
+        proposal: AiDeveloperProposal,
+        workflow: AiDeveloperWorkflow,
+        dispatchKey: String
+    ): AiDeveloperBuild = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("app_id", app.id)
+            .put("repository", app.repository)
+            .put("proposal_id", proposal.proposalId)
+            .put("branch", proposal.targetBranch)
+            .put("workflow_id", workflow.id)
+            .put("dispatch_key", dispatchKey)
+        parseBuild(
+            request(context, "/v1/builds/dispatch", payload).getJSONObject("result")
+        )
+    }
+
+    suspend fun fetchBuild(
+        context: Context,
+        app: StoreAppListing,
+        build: AiDeveloperBuild
+    ): AiDeveloperBuild = withContext(Dispatchers.IO) {
+        val path = "/v1/builds/${android.net.Uri.encode(build.taskId)}" +
+            "?app_id=${android.net.Uri.encode(app.id)}" +
+            "&repository=${android.net.Uri.encode(app.repository)}" +
+            "&branch=${android.net.Uri.encode(build.branch)}"
+        parseBuild(request(context, path, null).getJSONObject("result"))
+    }
+
+    private fun proposalActionPayload(
+        app: StoreAppListing,
+        proposal: AiDeveloperProposal
+    ) = JSONObject()
+        .put("app_id", app.id)
+        .put("repository", app.repository)
+        .put("branch", proposal.targetBranch)
+
+    private fun parseProposal(json: JSONObject): AiDeveloperProposal {
+        val files = json.optJSONArray("files") ?: JSONArray()
+        return AiDeveloperProposal(
+            proposalId = json.optString("proposal_id"),
+            appId = json.optString("app_id"),
+            repository = json.optString("repository"),
+            baseBranch = json.optString("base_branch"),
+            targetBranch = json.optString("target_branch"),
+            summary = json.optString("summary"),
+            files = (0 until files.length()).map { files.optString(it) },
+            diff = json.optString("diff"),
+            status = json.optString("status"),
+            commitSha = json.optString("commit_sha").takeUnless { it.isBlank() || it == "null" },
+            commitUrl = json.optString("commit_url").takeUnless { it.isBlank() || it == "null" }
+        )
+    }
+
+    private fun parseBuild(json: JSONObject): AiDeveloperBuild {
+        val jobs = json.optJSONArray("jobs") ?: JSONArray()
+        return AiDeveloperBuild(
+            taskId = json.optString("task_id"),
+            repository = json.optString("repository"),
+            branch = json.optString("branch"),
+            commitSha = json.optString("commit_sha"),
+            workflowName = json.optString("workflow_name"),
+            runId = json.optLong("run_id").takeIf { it > 0L },
+            status = json.optString("status"),
+            conclusion = json.optString("conclusion").takeUnless { it.isBlank() || it == "null" },
+            htmlUrl = json.optString("html_url").takeUnless { it.isBlank() || it == "null" },
+            message = json.optString("message").takeUnless { it.isBlank() || it == "null" },
+            error = json.optString("error").takeUnless { it.isBlank() || it == "null" },
+            jobs = (0 until jobs.length()).mapNotNull { index ->
+                val item = jobs.optJSONObject(index) ?: return@mapNotNull null
+                val failed = item.optJSONArray("failed_steps") ?: JSONArray()
+                AiDeveloperBuildJob(
+                    name = item.optString("name", "Build job"),
+                    status = item.optString("status"),
+                    conclusion = item.optString("conclusion")
+                        .takeUnless { it.isBlank() || it == "null" },
+                    failedSteps = (0 until failed.length()).map { failed.optString(it) },
+                    logExcerpt = item.optString("log_excerpt")
+                        .takeUnless { it.isBlank() || it == "null" },
+                    logsComplete = item.optBoolean("logs_complete"),
+                    logsNote = item.optString("logs_note")
+                        .takeUnless { it.isBlank() || it == "null" },
+                    logError = item.optString("log_error")
+                        .takeUnless { it.isBlank() || it == "null" }
+                )
+            }
+        )
+    }
+
+    private fun List<AiDeveloperMessage>.toJsonArray(): JSONArray = JSONArray().also { array ->
+        forEach { message ->
+            array.put(JSONObject().put("role", message.role).put("content", message.content))
+        }
+    }
+
+    private fun boundedMessages(messages: List<AiDeveloperMessage>): List<AiDeveloperMessage> {
+        val bounded = messages.takeLast(20).map { message ->
+            message.copy(content = message.content.takeLast(8_000))
+        }.toMutableList()
+        while (bounded.size > 1 && bounded.sumOf { it.content.length } > 24_000) {
+            bounded.removeAt(0)
+        }
+        return bounded
+    }
 
     suspend fun fetchBuildStatus(context: Context, app: StoreAppListing): GithubBuildStatus? =
         withContext(Dispatchers.IO) {

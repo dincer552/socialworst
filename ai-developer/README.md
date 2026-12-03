@@ -1,8 +1,8 @@
-# AI Developer Gateway — Phase 1
+# My App Store AI Developer Gateway
 
 A small Python standard-library service for My App Store's app-scoped AI chat. Model inference is remote: the gateway calls NVIDIA NIM at `https://integrate.api.nvidia.com/v1/chat/completions`. No model weights, CUDA, PyTorch, llama.cpp, or GPU are installed on the Azure VM.
 
-## Phase 1 scope
+## Implemented scope
 
 - Authenticated `GET /health`.
 - Authenticated `POST /v1/chat` with app ID, exact repository, and bounded chat history.
@@ -12,7 +12,11 @@ A small Python standard-library service for My App Store's app-scoped AI chat. M
 - Read-only GitHub diagnostics for the latest Actions run, jobs, failed steps, bounded failed-job logs, workflow YAML, and common build configuration files.
 - App ID is resolved against the server-side exact repository allowlist; the Android client cannot select another repository.
 - GitHub evidence is secret-redacted and treated as untrusted model input.
-- No shell execution, repository writes, commits, pushes, PRs, builds, or releases.
+- AI-generated code proposals backed by repository file contents and stored diffs.
+- Explicitly approved commits on isolated `ai-developer/...` branches; stale base branches are rejected.
+- A separate, explicitly approved GitHub Actions dispatch on the approved proposal branch.
+- App-scoped proposal/build history, run polling, failed-step summaries, and bounded failure log excerpts.
+- No arbitrary shell execution, PR merge, release, or signer access.
 
 ## NVIDIA model
 
@@ -43,7 +47,7 @@ The detail-page build status uses the authenticated `/v1/diagnostics` gateway en
 
 The Android client stores its gateway connection credential using Android Keystore-backed encryption. The NVIDIA API key is never sent to Android.
 
-The Android connection screen defaults the gateway URL to `https://ai.dinceryuk.com`, but still requires the separate `AI_DEVELOPER_TOKEN` configured on the VM. Its pre-save **Bağlantıyı test et** action sends an authenticated `/health` request with a short timeout and does not persist the entered token. Health reports whether the provider is configured; it does not itself prove a live NVIDIA inference request. Live VM, DNS/Cloudflare, and device checks must be verified separately.
+The Android connection screen defaults the gateway URL to `https://ai.dinceryuksek.com`, but still requires the separate `AI_DEVELOPER_TOKEN` configured on the VM. Its pre-save **Bağlantıyı test et** action sends an authenticated `/health` request with a short timeout and does not persist the entered token. Health reports whether the provider is configured; it does not itself prove a live NVIDIA inference request. Live VM, DNS/Cloudflare, and device checks must be verified separately.
 
 ## Run manually for a local smoke test
 
@@ -87,16 +91,27 @@ Authenticated `GET /v1/diagnostics?app_id=tv-remote` returns the same read-only 
 
 The Android response displays the repository, branch, run ID, conclusion, job count, and file count used as evidence. If neither GitHub App credentials nor `GITHUB_READ_TOKEN` is configured, the response explicitly warns that the answer was not based on live GitHub logs.
 
-**Credential setup:** create a GitHub App installed only on the repositories listed in `AI_DEVELOPER_ALLOWED_REPOSITORIES`. Grant Metadata: read, Contents: read, and Actions: read. Store its numeric App ID and installation ID in the protected VM environment and the PEM at `/etc/ai-developer/github-app.pem`, owned by `root:ai-developer` with mode `0640`. The gateway signs short-lived App JWTs with OpenSSL and keeps installation tokens only in memory. An optional narrowly scoped static `GITHUB_READ_TOKEN` is used only when GitHub App credentials are not configured. Credentials are never sent to Android or NVIDIA.
+**Credential setup:** create a GitHub App installed only on the repositories listed in `AI_DEVELOPER_ALLOWED_REPOSITORIES`. Grant Metadata: read, Contents: read/write, and Actions: read/write. Store its numeric App ID and installation ID in the protected VM environment and the PEM at `/etc/ai-developer/github-app.pem`, owned by `root:ai-developer` with mode `0640`. The gateway signs short-lived App JWTs and mints write tokens with only the required permission and selected repository; tokens remain in memory. An optional narrowly scoped static `GITHUB_READ_TOKEN` is read-only and can never be used for writes. Credentials are never sent to Android or NVIDIA.
 
-This phase is read-only. It cannot create branches, edit files, run workflows, open PRs, merge, release, or access the signing service.
+## Proposal and build API
+
+All endpoints require the gateway bearer token and bind `app_id` to the server-side catalog allowlist.
+
+- `POST /v1/proposals` reads the selected repository's default-branch tree and chosen existing source files, then stores an exact unified diff without writing to GitHub.
+- `GET /v1/proposals?app_id=...&repository=...` lists proposals for only that app. `GET /v1/proposals/{proposal_id}?app_id=...&repository=...&branch=...` returns its diff.
+- `POST /v1/proposals/{proposal_id}/approve` rechecks the base branch SHA and creates a commit/ref on the proposal's isolated branch. The client must show the diff and obtain explicit confirmation first. `POST .../reject` records rejection without GitHub writes.
+- `GET /v1/workflows?app_id=...&repository=...` lists workflows with `workflow_dispatch` that pass the server-side safety filter. Release/signing, privilege-escalation, and write-permission workflows are excluded.
+- `POST /v1/builds/dispatch` dispatches only a committed proposal branch using a separate Actions permission/token. Android asks for a second, explicit build confirmation.
+- `GET /v1/builds?app_id=...&repository=...` and `GET /v1/builds/{task_id}?app_id=...&repository=...&branch=...` return app-scoped history, run status, failed steps, and bounded log excerpts. Truncated/unavailable logs are marked.
+
+The service does not merge, create a release, or access the signing service. These write/build flows are locally implemented and mock-tested, but the VM, GitHub App installation/permissions, live API calls, and Android device UI have not been verified.
 
 ## systemd deployment notes
 
 1. Create a dedicated unprivileged `ai-developer` user.
 2. Copy this directory to `/opt/ai-developer` and install `ai-developer.service` to `/etc/systemd/system/`.
 3. Create `/etc/ai-developer/agent.env` from `.env.example`; use a restrictive owner/mode such as `root:ai-developer` and `0640`.
-4. Create `/var/lib/ai-developer` owned by `ai-developer` (reserved for later task/audit persistence).
+4. Create `/var/lib/ai-developer` owned by `ai-developer` for SQLite proposal, build, and audit state.
 5. Run `systemctl daemon-reload`, then start and verify the service only after secrets and the route are configured.
 6. Keep the service loopback-only and publish it only through a private HTTPS tunnel/proxy with authentication. Do not open port 8766 in the Azure NSG.
 
@@ -115,6 +130,6 @@ Phase 2 adds the Android detail-page chat UI and Android Keystore-backed gateway
 3. Start the gateway bound to `127.0.0.1:8766`; verify `/health` locally with the bearer token.
 4. Add a private HTTPS tunnel/proxy route with an Access policy. Do not open TCP 8766 in the Azure NSG or expose it directly to the Internet.
 5. From a trusted client, verify `/health` and one `/v1/chat` request over HTTPS. Confirm provider keys do not appear in Android, request logs, or error messages.
-6. Configure the GitHub App with Metadata: read, Contents: read, and Actions: read permissions, installed only on the exact repositories in the VM allowlist. Verify `GET /v1/diagnostics?app_id=...` for each app and a chat request that includes real build evidence. Keep all write permissions disabled until a separately reviewed code-change phase is implemented.
+6. Configure the GitHub App with Metadata: read, Contents: read/write, and Actions: read/write permissions, installed only on the exact repositories in the VM allowlist. Verify diagnostics for each app, then test proposal/diff with no write, an explicitly approved isolated-branch commit, and a separately approved Actions build. Never add write-capable credentials to Android.
 
-The VM deployment and live NVIDIA smoke test have not been performed yet. Do not continue to GitHub diagnostics until the gateway is deployed and its HTTPS/authentication path is verified.
+The VM deployment and live NVIDIA/GitHub smoke tests have not been performed yet. Do not claim the App is installed or Actions/write permissions are active until those checks succeed.

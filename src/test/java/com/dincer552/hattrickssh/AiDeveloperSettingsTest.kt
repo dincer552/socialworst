@@ -8,15 +8,15 @@ class AiDeveloperSettingsTest {
     @Test
     fun normalizesTheRootHttpsGatewayAddress() {
         assertEquals(
-            "https://ai.dinceryuk.com",
-            AiDeveloperSettings.normalizeBaseUrl("  https://ai.dinceryuk.com/  ")
+            "https://ai.dinceryuksek.com",
+            AiDeveloperSettings.normalizeBaseUrl("  https://ai.dinceryuksek.com/  ")
         )
     }
 
     @Test
     fun rejectsNonHttpsGatewayAddresses() {
         assertThrows(IllegalArgumentException::class.java) {
-            AiDeveloperSettings.normalizeBaseUrl("http://ai.dinceryuk.com")
+            AiDeveloperSettings.normalizeBaseUrl("http://ai.dinceryuksek.com")
         }
     }
 
@@ -24,9 +24,9 @@ class AiDeveloperSettingsTest {
     fun rejectsCredentialsQueryFragmentsAndPaths() {
         listOf(
             "https://user:pass@ai.dinceryuk.com",
-            "https://ai.dinceryuk.com?token=hidden",
-            "https://ai.dinceryuk.com/#fragment",
-            "https://ai.dinceryuk.com/other"
+            "https://ai.dinceryuksek.com?token=hidden",
+            "https://ai.dinceryuksek.com/#fragment",
+            "https://ai.dinceryuksek.com/other"
         ).forEach { url ->
             assertThrows(IllegalArgumentException::class.java) {
                 AiDeveloperSettings.normalizeBaseUrl(url)
