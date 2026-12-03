@@ -156,3 +156,83 @@ References:
 - 2026-11-30: Implemented the Phase 3 read-only GitHub diagnostics foundation on the feature branch: allowlisted app/repository binding, latest Actions run/jobs/failed steps, bounded ZIP log extraction, workflow/build-file reads, compiler-error source-file reads, secret redaction, `/v1/diagnostics`, and evidence injection into NVIDIA chat. Added mocked tests; CI and real VM token validation are pending. No GitHub write capability was added.
 
 - 2026-12-01: Verified socialworst feature-branch GitHub Actions run #370 succeeded: gateway/diagnostics tests, Android unit tests, debug APK build and upload, and unsigned release APK build. Added guarded VM status/install operations and operator documentation in VM-KONTROL PR #1. No VM install, secret write, HTTPS route change, or live NVIDIA request has been performed.
+
+
+## 2026-12-03 — Operational integration roadmap (authoritative next plan)
+
+This roadmap supersedes any earlier instruction in this document that proposes creating an AI Developer feature branch. **All implementation changes must be committed directly to the existing `main` branch. Do not create branches, recreate deleted branches, or open pull requests.** This is the user's explicit repository workflow requirement.
+
+### Target architecture
+
+- **My App Store (Android):** remains the user interface. It sends the selected catalog app ID, its app/package context, and the user's conversation to the gateway. It never receives GitHub App PEM material or the NVIDIA API key.
+- **Azure VM — AI Developer Gateway:** remains the single authenticated HTTPS-facing API at `https://ai.dinceryuksek.com`, locally bound to `127.0.0.1:8766`. It validates the device bearer token, maps app IDs to exact repositories, records task/audit state, and enforces approvals.
+- **ZeroClaw:** becomes the VM-side agent/runtime that plans and executes bounded development tasks. It must be integrated behind the gateway through a local, authenticated adapter; it must not be exposed directly to the Internet or called directly by Android. Do not run a second competing public API or duplicate secret stores.
+- **NVIDIA NIM:** remains the hosted inference provider for the selected Nemotron model. The NIM API key is stored only in a root-protected VM environment/configuration. Confirm the exact model ID supported by the user's NVIDIA account before enabling live inference.
+- **GitHub App:** provides short-lived installation tokens, scoped to the selected repository and the minimum required permissions. Its App ID, installation ID, and PEM remain on the VM. The agent uses GitHub APIs/tools through this identity; no PAT or private key is placed in the APK.
+- **GitHub Actions:** performs builds/tests and returns run status and logs. Existing OIDC APK signing and release/catalog workflows must remain unchanged.
+
+### Mandatory development workflow
+
+1. User selects an app in My App Store; the server resolves its repository from the trusted catalog. Client-supplied repository overrides are rejected.
+2. The agent reads the selected repository's source, recent commits, workflow definitions, latest Actions run, failed jobs, and bounded/redacted logs.
+3. The agent explains the diagnosis and prepares an exact, reviewable diff. No write occurs during analysis.
+4. The Android UI shows changed files, unified diff, rationale, and planned tests. The user can approve or reject.
+5. After explicit approval, the gateway revalidates the selected app/repository and current `main` SHA, then commits the approved changes **directly to that repository's existing `main` branch**. No feature branch, temporary branch, PR, merge, or automatic branch creation is permitted. If the base SHA changed, stop and regenerate/review the diff.
+6. Build/test dispatch requires a separate explicit approval. Use only a fixed allowlist of safe workflows; do not dispatch signing/release workflows as part of ordinary build validation.
+7. Return run ID, status, failed steps, relevant redacted logs, and final commit SHA to the same app-scoped chat/history.
+8. Release/publish remains a separate user action and must preserve existing signing/OIDC protections.
+
+### Delivery stages — execute sequentially
+
+#### Stage 1 — Diagnose and restore the current 502
+- [ ] Run VM-KONTROL `ai-developer-status` and inspect the job summary/logs without exposing environment values.
+- [ ] Establish whether `ai-developer.service`, `/etc/ai-developer/agent.env`, the root-owned GitHub App PEM, loopback port 8766, and authenticated local health endpoint are present and healthy.
+- [ ] Check the Cloudflare tunnel route for `ai.dinceryuksek.com` and confirm it targets the local gateway; do not change unrelated tunnel routes.
+- [ ] Identify the exact cause of the Android HTTP 502 (service unavailable, tunnel origin, Access/auth, or upstream timeout) before changing configuration.
+- [ ] Preserve DYSSH/cloud-agent, cloudflared, SSH, VM-KONTROL runner, and central signing services.
+
+#### Stage 2 — Restore the existing gateway safely
+- [ ] Confirm required VM configuration exists: `AI_DEVELOPER_TOKEN`, `NVIDIA_API_KEY`, `NVIDIA_MODEL`, exact five-app repository allowlist, GitHub App IDs, and PEM path.
+- [ ] Never print, copy into GitHub, or request secrets in chat. If a required secret is absent, pause and ask the user to configure it through a secure VM channel.
+- [ ] Run the existing VM-KONTROL `install-ai-developer` operation only after its preflight validation passes.
+- [ ] Verify service active state and authenticated localhost `/health`; then verify external HTTPS health from a trusted client.
+- [ ] Perform a real, bounded NVIDIA NIM chat smoke test and record sanitized result/latency.
+
+#### Stage 3 — Integrate ZeroClaw behind the gateway
+- [ ] Inspect the installed ZeroClaw version, supported provider/tool interfaces, service state, and resource use on the VM before changing anything.
+- [ ] Choose one supported local integration contract (prefer a loopback-only adapter/tool interface); keep Android talking only to the existing gateway.
+- [ ] Route task planning/tool execution through ZeroClaw while retaining gateway authentication, app/repository allowlisting, approvals, audit trail, and bounded request/time/resource limits.
+- [ ] Configure NVIDIA NIM as ZeroClaw's inference provider only after confirming the exact supported model/provider configuration.
+- [ ] Keep ZeroClaw unable to read signer secrets, JKS files, unrelated home directories, or arbitrary system secrets. No unrestricted shell tool.
+
+#### Stage 4 — Connect GitHub App tools and repository scope
+- [ ] Verify the GitHub App installation includes the intended catalog repositories and minimum permissions: Metadata read, Contents read initially, Actions read.
+- [ ] Test installation-token mint/refresh and diagnostics for each app; report sanitized permission failures.
+- [ ] Add Contents write only after read-only verification passes; scope every write token to the one selected repository.
+- [ ] Keep app ID to repository mapping server-side and enforce it for every tool call and task-history lookup.
+
+#### Stage 5 — Replace branch-based writes with direct-main approval
+- [ ] Remove/disable the current proposal-approval behavior that creates `ai-developer/<app>-<id>` branches.
+- [ ] Implement approved patch application as a commit directly on the existing `main` ref, using expected-SHA/lease protection and rejecting stale diffs.
+- [ ] Show exact diff and require explicit approval immediately before the main commit.
+- [ ] Log actor/task/app/repository/base SHA/new SHA/files/result; redact credentials and sensitive content.
+- [ ] Add tests proving no code path creates a branch or PR and cross-app repository substitution is rejected.
+
+#### Stage 6 — Actions build/test feedback
+- [ ] Allow only explicitly approved, non-release build/test workflows.
+- [ ] Require a separate confirmation before dispatch; poll the matching run and return jobs, failed steps, and bounded redacted logs.
+- [ ] Add an approval-gated correction cycle: analyze failure, prepare a new diff, review, approve, commit to main, then separately approve another build.
+- [ ] Preserve all existing signing/OIDC/release behavior; never let ZeroClaw access signer credentials.
+
+#### Stage 7 — Android and end-to-end acceptance
+- [ ] Fix and verify the current HTTP 502 on the physical Android device.
+- [ ] Verify per-app chat isolation, log analysis, diff review, approval/rejection, direct-main commit, separate build approval, and log display.
+- [ ] Test expired gateway token, expired GitHub installation token, network loss, NIM rate limits/timeouts, malformed/large logs, and VM memory limits.
+- [ ] Verify no GitHub/NVIDIA secrets appear in APK, Android logs, gateway logs, ZeroClaw logs, or task output.
+- [ ] Run Android unit tests, gateway/agent tests, and safe Actions validation; then create a production release only when explicitly requested.
+
+### Current observed blocker
+On 2026-12-03 the user supplied a physical-device screenshot showing the AI chat panel and the message `AI servisi HTTP 502 yanıtı verdi.` This confirms the app reached an HTTP endpoint that returned 502, but does not identify whether the origin gateway, Cloudflare route, Access layer, or upstream provider caused it. Stage 1 must determine the cause before installation or integration changes.
+
+### Branch policy
+The user's current instruction is authoritative: **main only; no new branches; no pull requests.** Earlier references in this document to isolated feature branches, proposal branches, PR-only builds, or branch-based approvals are historical implementation notes and must not be followed for future work. Any new write path must target the existing `main` branch only, with explicit approval and expected-SHA protection.
