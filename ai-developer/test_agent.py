@@ -75,6 +75,18 @@ class PayloadValidationTests(unittest.TestCase):
             agent.validate_chat_payload(payload)
 
 
+class SystemMessageTests(unittest.TestCase):
+    def test_describes_separate_approval_gated_write_and_build_flows(self):
+        message = agent.make_system_message(
+            "My App Store",
+            "dincer552/socialworst",
+            {"run": {}, "jobs": [], "files": []},
+        )
+        self.assertIn("izole ai-developer branch'ine commit edilir", message)
+        self.assertIn("Build başlatma için ayrıca kullanıcı onayı gerekir", message)
+        self.assertIn("main branch'e doğrudan yazma", message)
+
+
 class RedactionTests(unittest.TestCase):
     def test_redacts_common_secret_assignments_and_tokens(self):
         value = "api_key=nvapi-abcdefghijklmnopqrstuvwxyz password=hunter2 Bearer ghp_abcdefghijklmnopqrstuvwxyz123456"

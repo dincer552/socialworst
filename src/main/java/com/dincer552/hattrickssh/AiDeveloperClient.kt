@@ -75,6 +75,12 @@ data class AiDeveloperBuild(
 object AiDeveloperConversationStore {
     private const val PREFS = "ai_developer_conversations"
 
+    fun clear(context: Context, appId: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(appId)
+            .apply()
+    }
+
     fun loadOperations(context: Context, appId: String): List<String> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString("$appId.operations", null) ?: return emptyList()
@@ -547,6 +553,7 @@ object AiDeveloperClient {
             this.readTimeout = readTimeout
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "MyAppStore-Android/${BuildConfig.VERSION_NAME}")
             if (payload != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")

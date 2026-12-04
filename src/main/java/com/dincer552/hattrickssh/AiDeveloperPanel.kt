@@ -74,7 +74,10 @@ fun AiDeveloperPanel(app: StoreAppListing) {
     var showDiffReview by remember(app.id) { mutableStateOf(false) }
     var showWorkflowPicker by remember(app.id) { mutableStateOf(false) }
     var showBuildConfirmation by remember(app.id) { mutableStateOf(false) }
+    var showClearChatConfirmation by remember(app.id) { mutableStateOf(false) }
     var connectionRevision by remember { mutableStateOf(0) }
+    var taskHistoryRevision by remember { mutableStateOf(0) }
+    var taskHistoryLoading by remember(app.id) { mutableStateOf(false) }
     var connected by remember { mutableStateOf(false) }
     var connectionStatus by remember { mutableStateOf("AI bağlantısı kontrol ediliyor…") }
     var connectionProblem by remember { mutableStateOf(false) }
@@ -82,15 +85,50 @@ fun AiDeveloperPanel(app: StoreAppListing) {
     var operationError by remember(app.id) { mutableStateOf<String?>(null) }
     var buildStatusMessage by remember(app.id) { mutableStateOf<String?>(null) }
     var proposal by remember(app.id) { mutableStateOf<AiDeveloperProposal?>(null) }
+    var proposalHistory by remember(app.id) { mutableStateOf<List<AiDeveloperProposal>>(emptyList()) }
     var workflows by remember(app.id) { mutableStateOf<List<AiDeveloperWorkflow>>(emptyList()) }
     var selectedWorkflow by remember(app.id) { mutableStateOf<AiDeveloperWorkflow?>(null) }
     var build by remember(app.id) { mutableStateOf<AiDeveloperBuild?>(null) }
+    var buildHistory by remember(app.id) { mutableStateOf<List<AiDeveloperBuild>>(emptyList()) }
     var lastBuildStatus by remember(app.id) { mutableStateOf<GithubBuildStatus?>(null) }
 
     fun recordOperation(summary: String) {
         operationHistory.add(0, summary)
         while (operationHistory.size > 20) operationHistory.removeAt(operationHistory.lastIndex)
         AiDeveloperConversationStore.saveOperations(context, app.id, operationHistory)
+    }
+
+    if (showClearChatConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showClearChatConfirmation = false },
+            title = { Text("Sohbet geçmişi temizlensin mi?") },
+            text = {
+                Text(
+                    "Yalnızca ${app.name} uygulamasına ait cihazdaki şifreli mesaj geçmişi silinir. " +
+                        "Diff ve build görev kayıtları korunur."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        AiDeveloperConversationStore.clear(context, app.id)
+                        messages.clear()
+                        command = ""
+                        errorText = null
+                        showClearChatConfirmation = false
+                        Toast.makeText(context, "Sohbet geçmişi temizlendi", Toast.LENGTH_SHORT).show()
+                    },
+                    enabled = !busy
+                ) {
+                    Text("TEMİZLE")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearChatConfirmation = false }) {
+                    Text("İPTAL")
+                }
+            }
+        )
     }
 
     LaunchedEffect(connectionRevision) {
@@ -109,9 +147,9 @@ fun AiDeveloperPanel(app: StoreAppListing) {
                 connectionStatus = if (connected) {
                     val model = health.optString("model", "NVIDIA NIM")
                     if (health.optBoolean("github_read_configured")) {
-                        "Gateway bağlı • NVIDIA ayarı mevcut • GitHub salt-okunur bağlı • $model"
+                        "Gateway bağlı • NVIDIA ayarı mevcut • GitHub erişim ayarı mevcut • $model"
                     } else {
-                        "Gateway bağlı • NVIDIA ayarı mevcut • GitHub salt-okunur erişimi yapılandırılmadı • $model"
+                        "Gateway bağlı • NVIDIA ayarı mevcut • GitHub erişimi yapılandırılmadı • $model"
                     }
                 } else if (health.optBoolean("ok")) {
                     connectionProblem = true
@@ -128,32 +166,54 @@ fun AiDeveloperPanel(app: StoreAppListing) {
     }
 
     LaunchedEffect(app.id, messages.size) {
-        AiDeveloperConversationStore.save(context, app.id, messages)
+        if (messages.isEmpty()) {
+            AiDeveloperConversationStore.clear(context, app.id)
+        } else {
+            AiDeveloperConversationStore.save(context, app.id, messages)
+        }
     }
 
-    LaunchedEffect(app.id, connectionRevision, connected) {
+    LaunchedEffect(app.id, connectionRevision, connected, taskHistoryRevision) {
         if (connected) {
+            taskHistoryLoading = true
             try {
                 lastBuildStatus = AiDeveloperClient.fetchBuildStatus(context, app)
             } catch (failure: Exception) {
                 buildStatusMessage = failure.message ?: "Son Actions build durumu okunamadı."
             }
             try {
-                val latestProposal = AiDeveloperClient.listProposals(context, app)
-                    .firstOrNull { it.status == "pending" || it.status == "committed" }
+                val listedProposals = AiDeveloperClient.listProposals(context, app)
+                    .filter { it.appId == app.id && it.repository == app.repository }
+                proposalHistory = listedProposals
+                val latestProposal = listedProposals.firstOrNull {
+                    it.status == "pending" || it.status == "committed"
+                }
                 if (latestProposal != null) {
-                    proposal = AiDeveloperClient.fetchProposal(context, app, latestProposal)
+                    val detailed = AiDeveloperClient.fetchProposal(context, app, latestProposal)
+                    proposal = detailed
+                    proposalHistory = listOf(detailed) + proposalHistory.filterNot {
+                        it.proposalId == detailed.proposalId
+                    }
                 }
             } catch (failure: Exception) {
                 operationError = failure.message ?: "Önceki proposal geçmişi okunamadı."
             }
             try {
-                val latestBuild = AiDeveloperClient.listBuilds(context, app).firstOrNull()
+                val listedBuilds = AiDeveloperClient.listBuilds(context, app)
+                    .filter { it.repository == app.repository }
+                buildHistory = listedBuilds
+                val latestBuild = listedBuilds.firstOrNull()
                 if (latestBuild != null) {
-                    build = AiDeveloperClient.fetchBuild(context, app, latestBuild)
+                    val detailed = AiDeveloperClient.fetchBuild(context, app, latestBuild)
+                    build = detailed
+                    buildHistory = listOf(detailed) + buildHistory.filterNot {
+                        it.taskId == detailed.taskId
+                    }
                 }
             } catch (failure: Exception) {
                 buildStatusMessage = failure.message ?: "Önceki build durumu okunamadı."
+            } finally {
+                taskHistoryLoading = false
             }
         }
     }
@@ -163,9 +223,13 @@ fun AiDeveloperPanel(app: StoreAppListing) {
         while (current != null && current.status !in setOf("completed", "error")) {
             delay(8_000)
             try {
-                current = AiDeveloperClient.fetchBuild(context, app, current)
-                build = current
-                buildStatusMessage = current.message ?: current.error
+                val updated = AiDeveloperClient.fetchBuild(context, app, current)
+                current = updated
+                build = updated
+                buildHistory = listOf(updated) + buildHistory.filterNot {
+                    it.taskId == updated.taskId
+                }
+                buildStatusMessage = updated.message ?: updated.error
             } catch (failure: Exception) {
                 buildStatusMessage = failure.message ?: "Build durumu yenilenemedi."
                 break
@@ -210,6 +274,9 @@ fun AiDeveloperPanel(app: StoreAppListing) {
                     throw IllegalStateException("Proposal repository seçili uygulamayla eşleşmiyor; işlem durduruldu.")
                 }
                 proposal = prepared
+                proposalHistory = listOf(prepared) + proposalHistory.filterNot {
+                    it.proposalId == prepared.proposalId
+                }
                 showDiffReview = true
                 recordOperation("Diff hazırlandı • ${prepared.files.size} dosya • ${prepared.targetBranch}")
             } catch (failure: Exception) {
@@ -228,6 +295,8 @@ fun AiDeveloperPanel(app: StoreAppListing) {
             try {
                 val committed = AiDeveloperClient.approveProposal(context, app, pending)
                 proposal = committed.copy(diff = pending.diff)
+                proposalHistory = listOf(committed.copy(diff = pending.diff)) +
+                    proposalHistory.filterNot { it.proposalId == committed.proposalId }
                 showDiffReview = false
                 recordOperation("Onaylandı ve ${committed.targetBranch} branch'ine gönderildi.")
             } catch (failure: Exception) {
@@ -246,6 +315,8 @@ fun AiDeveloperPanel(app: StoreAppListing) {
             try {
                 AiDeveloperClient.rejectProposal(context, app, pending)
                 recordOperation("Diff reddedildi • ${pending.targetBranch}")
+                proposalHistory = AiDeveloperClient.listProposals(context, app)
+                    .filter { it.appId == app.id && it.repository == app.repository }
                 proposal = null
                 showDiffReview = false
             } catch (failure: Exception) {
@@ -295,12 +366,36 @@ fun AiDeveloperPanel(app: StoreAppListing) {
                     throw IllegalStateException("Build repository/branch eşleşmesi doğrulanamadı.")
                 }
                 build = dispatched
+                buildHistory = listOf(dispatched) + buildHistory.filterNot {
+                    it.taskId == dispatched.taskId
+                }
                 showBuildConfirmation = false
                 recordOperation("Build başlatıldı • ${workflow.name} • ${committed.targetBranch}")
             } catch (failure: Exception) {
                 operationError = failure.message ?: "Onaylı build başlatılamadı."
             } finally {
                 operationBusy = false
+            }
+        }
+    }
+
+    fun openBuildTask(task: AiDeveloperBuild) {
+        if (task.repository != app.repository) return
+        scope.launch {
+            taskHistoryLoading = true
+            try {
+                val detailed = AiDeveloperClient.fetchBuild(context, app, task)
+                if (detailed.repository != app.repository) {
+                    throw IllegalStateException("Build repository seçili uygulamayla eşleşmiyor.")
+                }
+                build = detailed
+                buildHistory = listOf(detailed) + buildHistory.filterNot {
+                    it.taskId == detailed.taskId
+                }
+            } catch (failure: Exception) {
+                buildStatusMessage = failure.message ?: "Build ayrıntısı okunamadı."
+            } finally {
+                taskHistoryLoading = false
             }
         }
     }
@@ -350,7 +445,21 @@ fun AiDeveloperPanel(app: StoreAppListing) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text("AI ASİSTANI", color = AiPanelMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
+                    Text("AI ASİSTANI", color = AiPanelMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    if (messages.isNotEmpty()) {
+                        TextButton(
+                            onClick = { showClearChatConfirmation = true },
+                            enabled = !busy
+                        ) {
+                            Text("SOHBETİ TEMİZLE", fontSize = 9.sp)
+                        }
+                    }
+                }
                 Text(
                     if (messages.isEmpty()) {
                         "Merhaba! ${app.name} için ${app.repository} deposunu inceliyorum. Kod değişiklikleri önce diff olarak hazırlanır; GitHub'a gönderim ve build için ayrı onay gerekir."
@@ -517,6 +626,91 @@ fun AiDeveloperPanel(app: StoreAppListing) {
                             )
                         }
                     }
+                }
+            }
+        }
+        if (connected || taskHistoryLoading || proposalHistory.isNotEmpty() || buildHistory.isNotEmpty()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AiPanel),
+                shape = RoundedCornerShape(13.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "GÖREV GEÇMİŞİ • ${app.repository}",
+                            color = AiPanelMuted,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(
+                            onClick = { taskHistoryRevision++ },
+                            enabled = !taskHistoryLoading && connected
+                        ) {
+                            Text("YENİLE", fontSize = 9.sp)
+                        }
+                    }
+                    if (taskHistoryLoading) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    if (proposalHistory.isEmpty() && buildHistory.isEmpty() && !taskHistoryLoading) {
+                        Text("Henüz kayıtlı diff veya build görevi yok.", color = AiPanelMuted, fontSize = 10.sp)
+                    }
+                    proposalHistory
+                        .filter { it.appId == app.id && it.repository == app.repository }
+                        .take(5)
+                        .forEach { item ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "DIFF • ${proposalStatusLabel(item.status)}",
+                                    color = if (item.status == "pending") Color(0xFFFFCC80) else Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(item.summary, color = AiPanelMuted, fontSize = 10.sp)
+                                Text(
+                                    "${item.repository} • ${item.targetBranch}",
+                                    color = AiPanelMuted,
+                                    fontSize = 9.sp
+                                )
+                                TextButton(
+                                    onClick = {
+                                        proposal = item
+                                        showDiffReview = true
+                                    }
+                                ) {
+                                    Text("DIFF AYRINTILARI", fontSize = 9.sp)
+                                }
+                            }
+                        }
+                    buildHistory
+                        .filter { it.repository == app.repository }
+                        .take(5)
+                        .forEach { item ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "BUILD • ${item.workflowName} • ${buildStatusLabel(item)}",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "${item.repository} • ${item.branch}",
+                                    color = AiPanelMuted,
+                                    fontSize = 9.sp
+                                )
+                                TextButton(onClick = { openBuildTask(item) }) {
+                                    Text("BUILD AYRINTILARI", fontSize = 9.sp)
+                                }
+                            }
+                        }
                 }
             }
         }
@@ -693,6 +887,23 @@ fun AiDeveloperPanel(app: StoreAppListing) {
             }
         )
     }
+}
+
+private fun proposalStatusLabel(status: String): String = when (status) {
+    "pending" -> "Onay bekliyor"
+    "committed" -> "Branch'e gönderildi"
+    "rejected" -> "Reddedildi"
+    "expired" -> "Süresi doldu"
+    else -> status
+}
+
+private fun buildStatusLabel(build: AiDeveloperBuild): String = when {
+    build.status == "completed" && build.conclusion == "success" -> "Başarılı"
+    build.status == "completed" -> "Tamamlandı • ${build.conclusion ?: "sonuç yok"}"
+    build.status == "error" -> "Hata"
+    build.status == "queued" -> "Bekliyor"
+    build.status == "in_progress" -> "Çalışıyor"
+    else -> build.status
 }
 
 @Composable

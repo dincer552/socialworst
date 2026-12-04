@@ -16,6 +16,9 @@ A small Python standard-library service for My App Store's app-scoped AI chat. M
 - Explicitly approved commits on isolated `ai-developer/...` branches; stale base branches are rejected.
 - A separate, explicitly approved GitHub Actions dispatch on the approved proposal branch.
 - App-scoped proposal/build history, run polling, failed-step summaries, and bounded failure log excerpts.
+- Per-app proposal and build tasks are listed in the Android AI panel with their branch and status.
+- Per-app encrypted chat history can be cleared without deleting proposal/build audit history.
+- App details use a draggable, scrollable bottom sheet for small-screen layouts.
 - No arbitrary shell execution, PR merge, release, or signer access.
 
 ## NVIDIA model
@@ -123,13 +126,16 @@ This is a personal V1 gateway token, not a full user-identity system. Use HTTPS 
 
 Phase 2 adds the Android detail-page chat UI and Android Keystore-backed gateway connection settings. The Python gateway tests, Android unit tests, and unsigned release APK build passed in GitHub Actions run [46497872492](https://github.com/dincer552/socialworst/actions/runs/46497872492). Physical-device UI acceptance is still required.
 
-### Next operational steps
+## Current VM verification
 
-1. Install a test build on a physical Android device and verify the app detail panel, scrolling, keyboard behavior, and existing Store flows.
-2. On the Azure VM, create the dedicated service user, protected environment file, and systemd service. Configure `AI_DEVELOPER_TOKEN`, `NVIDIA_API_KEY`, the recommended NVIDIA model ID, and the exact app-to-repository allowlist. Never commit real values.
-3. Start the gateway bound to `127.0.0.1:8766`; verify `/health` locally with the bearer token.
-4. Add a private HTTPS tunnel/proxy route with an Access policy. Do not open TCP 8766 in the Azure NSG or expose it directly to the Internet.
-5. From a trusted client, verify `/health` and one `/v1/chat` request over HTTPS. Confirm provider keys do not appear in Android, request logs, or error messages.
-6. Configure the GitHub App with Metadata: read, Contents: read/write, and Actions: read/write permissions, installed only on the exact repositories in the VM allowlist. Verify diagnostics for each app, then test proposal/diff with no write, an explicitly approved isolated-branch commit, and a separately approved Actions build. Never add write-capable credentials to Android.
+- `ai-developer.service` is installed and active on the Azure VM as the dedicated `ai-developer` user. It listens only on `127.0.0.1:8766`; no Azure firewall port was opened and the existing Cloudflare Tunnel configuration was not changed.
+- The NVIDIA key and GitHub App PEM remain on the VM. The gateway uses the existing NVIDIA model and creates short-lived GitHub App tokens scoped to one repository.
+- Authenticated local health and a real NIM chat request succeeded. GitHub diagnostics succeeded for all five catalog repositories. The App also successfully issued `contents:write` and `actions:write` tokens scoped to `dincer552/socialworst`; no commit, build, or other repository write was performed during verification.
+- Authenticated public `/health` and `/v1/chat` requests succeeded through `https://ai.dinceryuksek.com` with the Android client's explicit `MyAppStore-Android/<version>` user agent. A generic Python user agent receives Cloudflare error 1010; the Android client identifies itself explicitly, and no Cloudflare security rule was bypassed or weakened.
+- The Android unit tests and debug APK build passed. Physical-device UI verification is still pending.
 
-The VM deployment and live NVIDIA/GitHub smoke tests have not been performed yet. Do not claim the App is installed or Actions/write permissions are active until those checks succeed.
+### Remaining operational steps
+
+1. Retrieve `AI_DEVELOPER_TOKEN` directly on the VM and enter it in **AI Bağlantı Ayarları**. The app stores it with Android Keystore-backed encryption; do not put it in source code or an APK.
+2. Install the debug build on a physical device and verify app-scoped chat, clearing history, task/build status refresh, keyboard handling, and sheet dragging.
+3. Test proposals by reviewing the diff first. Commit and Actions build remain separate user-confirmed operations; this verification did not write to GitHub or dispatch a build.
