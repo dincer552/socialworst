@@ -32,11 +32,6 @@ jobs:
       - name: Validate central signing service syntax
         run: python3 -m compileall -q signing-service
 
-      - name: Validate AI Developer gateway and tests
-        run: |
-          python3 -m compileall -q ai-developer
-          (cd ai-developer && python3 -m unittest -v)
-
       - name: Validate catalog package visibility declarations
         run: |
           python3 - <<'PY'

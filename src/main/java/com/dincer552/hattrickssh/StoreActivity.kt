@@ -1264,101 +1264,154 @@ private fun StoreAppDetailsDialog(app: StoreAppListing, onDismiss: () -> Unit) {
     var buildStatus by remember(app.repository) { mutableStateOf<GithubBuildStatus?>(null) }
     var buildLoading by remember(app.repository) { mutableStateOf(true) }
     var buildError by remember(app.repository) { mutableStateOf<String?>(null) }
-    var refreshBuild by remember(app.repository) { mutableIntStateOf(0) }
+    var releaseHistory by remember(app.repository) { mutableStateOf<List<StoreReleaseHistory>>(emptyList()) }
+    var releaseHistoryLoading by remember(app.repository) { mutableStateOf(true) }
+    var refreshStatus by remember(app.repository) { mutableIntStateOf(0) }
 
-    LaunchedEffect(app.repository, refreshBuild) {
+    LaunchedEffect(app.repository, refreshStatus) {
         buildLoading = true
         buildError = null
         try {
             do {
-                if (!AiDeveloperSettings.isConfigured(context)) {
-                    throw IllegalStateException("GitHub build bilgisi için AI bağlantısı Ayarlar bölümünden yapılandırılmalı.")
-                }
-                val latest = AiDeveloperClient.fetchBuildStatus(context, app)
-                buildStatus = latest
-                if (latest?.isActive == true) {
-                    delay(12_000)
-                }
+                buildStatus = GithubBuildStatusClient.fetchLatest(app.repository)
+                if (buildStatus?.isActive == true) delay(12_000)
             } while (buildStatus?.isActive == true)
         } catch (error: Exception) {
-            buildError = error.message ?: "GitHub build bilgisi alınamadı."
+            buildError = error.message ?: "GitHub Actions build bilgisi alınamadı."
         } finally {
             buildLoading = false
         }
     }
 
+    LaunchedEffect(app.repository, refreshStatus) {
+        releaseHistoryLoading = true
+        try {
+            releaseHistory = StoreCatalogManager.loadReleaseHistory(app.repository)
+        } catch (_: Exception) {
+            releaseHistory = emptyList()
+        } finally {
+            releaseHistoryLoading = false
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Row(verticalAlignment = Alignment.CenterVertically) {
-            StoreRealAppIcon(
-                packageName = app.packageName,
-                fallbackEmoji = app.icon,
-                size = 40.dp,
-                fontSize = 27.sp
-            )
-            Text(app.name, modifier = Modifier.padding(start = 10.dp), fontWeight = FontWeight.Bold)
-        } },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StoreRealAppIcon(
+                    packageName = app.packageName,
+                    fallbackEmoji = app.icon,
+                    size = 40.dp,
+                    fontSize = 27.sp
+                )
+                Text(app.name, modifier = Modifier.padding(start = 10.dp), fontWeight = FontWeight.Bold)
+            }
+        },
         text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 500.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text(app.description, color = StoreMuted, fontSize = 13.sp)
-                Text("Uygulama bilgileri", color = StoreGreen, fontWeight = FontWeight.Bold)
-                Text("Paket adı: ${app.packageName}", fontSize = 11.sp)
-                Text("GitHub deposu: ${app.repository}", fontSize = 11.sp)
-                Text("Güncel sürüm: ${app.release?.versionName ?: "Bilinmiyor"}", fontSize = 11.sp)
-                Spacer(Modifier.height(5.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("GitHub build durumu · Güvenli bağlantı", color = StoreGreen, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { refreshBuild++ }, enabled = !buildLoading) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Text(app.description, color = StoreMuted, fontSize = 12.sp)
+
+                Text("UYGULAMA BİLGİLERİ", color = StoreGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("Paket adı: ${app.packageName}", fontSize = 10.sp)
+                Text("GitHub deposu: ${app.repository}", fontSize = 10.sp)
+                Text("Katalog sürümü: ${app.release?.versionName?.let { "v$it" } ?: "Bilinmiyor"}", fontSize = 10.sp)
+
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("GITHUB ACTIONS • MAIN", color = StoreGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    TextButton(onClick = { refreshStatus++ }, enabled = !buildLoading && !releaseHistoryLoading) {
                         Text("YENİLE", fontSize = 10.sp)
                     }
                 }
+
                 if (buildLoading && buildStatus == null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text("GitHub Actions kontrol ediliyor…", color = StoreMuted, fontSize = 11.sp)
+                    Text("Aktif build durumu kontrol ediliyor…", color = StoreMuted, fontSize = 10.sp)
                 }
-                buildError?.let {
-                    Text(it, color = Color(0xFFFF8A80), fontSize = 11.sp)
-                }
+                buildError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 10.sp) }
                 buildStatus?.let { build ->
                     val statusColor = when {
-                        build.status == "completed" && build.conclusion == "success" -> StoreGreen
-                        build.status == "completed" && build.conclusion != "success" -> Color(0xFFFF8A80)
-                        else -> Color(0xFFFFC857)
+                        build.isActive -> Color(0xFFFFC857)
+                        build.conclusion == "success" -> StoreGreen
+                        build.conclusion == "failure" || build.conclusion == "cancelled" -> Color(0xFFFF8A80)
+                        else -> StoreMuted
                     }
-                    Text(build.statusLabel, color = statusColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text(build.workflowName, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Build #${build.id} • ${build.branch} • ${build.event}", color = StoreMuted, fontSize = 10.sp)
-                    Text(build.displayTitle, color = StoreMuted, fontSize = 11.sp)
-                    Text("Başlangıç: ${build.createdAt.replace("T", " ").removeSuffix("Z")} UTC", color = StoreMuted, fontSize = 10.sp)
+                    Text(build.statusLabel, color = statusColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(build.workflowName, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Build #${build.id} • ${build.branch} • ${build.event}", color = StoreMuted, fontSize = 9.sp)
+                    if (build.displayTitle.isNotBlank()) {
+                        Text(build.displayTitle, color = StoreMuted, fontSize = 10.sp)
+                    }
+                    Text("Başlangıç: ${build.createdAt.replace("T", " ").removeSuffix("Z")} UTC", color = StoreMuted, fontSize = 9.sp)
                     if (build.updatedAt != build.createdAt) {
-                        Text("Son güncelleme: ${build.updatedAt.replace("T", " ").removeSuffix("Z")} UTC", color = StoreMuted, fontSize = 10.sp)
+                        Text("Son güncelleme: ${build.updatedAt.replace("T", " ").removeSuffix("Z")} UTC", color = StoreMuted, fontSize = 9.sp)
                     }
                     build.jobs.filter { it.failedSteps.isNotEmpty() }.forEach { job ->
-                        Text("Hatalı görev: ${job.name}", color = Color(0xFFFF8A80), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Hatalı görev: ${job.name}", color = Color(0xFFFF8A80), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                         job.failedSteps.forEach { step ->
-                            Text("• ${step}", color = Color(0xFFFF8A80), fontSize = 10.sp)
+                            Text("• $step", color = Color(0xFFFF8A80), fontSize = 9.sp)
                         }
                     }
-                    TextButton(onClick = {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(build.htmlUrl)))
-                    }) {
-                        Text("GitHub'da build ayrıntılarını aç")
+                    if (build.htmlUrl.startsWith("https://github.com/")) {
+                        TextButton(onClick = {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(build.htmlUrl)))
+                        }) {
+                            Text("BUILD AYRINTILARINI GITHUB'DA AÇ", fontSize = 9.sp)
+                        }
                     }
                     if (build.isActive) {
-                        Text("Build çalışırken durum otomatik olarak yenilenir.", color = StoreMuted, fontSize = 10.sp)
+                        Text("Build devam ederken durum otomatik yenilenir.", color = StoreMuted, fontSize = 9.sp)
                     }
                 }
                 if (!buildLoading && buildStatus == null && buildError == null) {
-                    Text("Bu deponun main dalında henüz GitHub Actions build kaydı bulunamadı.", color = StoreMuted, fontSize = 11.sp)
+                    Text("main dalında henüz GitHub Actions build kaydı yok.", color = StoreMuted, fontSize = 10.sp)
                 }
-                AiDeveloperPanel(app = app)
-                Spacer(Modifier.height(5.dp))
-                Text("Sürüm geçmişi", color = StoreGreen, fontWeight = FontWeight.Bold)
-                if (app.updateHistory.isEmpty()) Text("Henüz sürüm geçmişi bulunamadı.", color = StoreMuted, fontSize = 11.sp)
-                app.updateHistory.forEach { item ->
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Sürüm ${item.versionName} • ${item.publishedAt.ifBlank { "Tarih yok" }}", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Text(item.notes.ifBlank { "Bu sürüm için açıklama eklenmemiş." }, color = StoreMuted, fontSize = 11.sp)
+
+                Spacer(Modifier.height(3.dp))
+                Text("GITHUB RELEASE", color = StoreGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                if (app.release != null) {
+                    val releaseVersion = app.release.versionName.let { if (it.startsWith("v")) it else "v$it" }
+                    Text("Yayınlanan sürüm: $releaseVersion", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Sürüm kodu: ${app.release.versionCode}", color = StoreMuted, fontSize = 9.sp)
+                    TextButton(onClick = {
+                        context.startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://github.com/${app.repository}/releases/tag/$releaseVersion")
+                            )
+                        )
+                    }) {
+                        Text("SON RELEASE'İ GITHUB'DA AÇ", fontSize = 9.sp)
+                    }
+                } else {
+                    Text("Katalogda yayınlanmış APK release bilgisi bulunamadı.", color = StoreMuted, fontSize = 10.sp)
+                }
+
+                Text("Son sürümler", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 10.sp)
+                if (releaseHistoryLoading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (releaseHistory.isEmpty()) {
+                    Text("Release geçmişi alınamadı veya bu depoda yayın bulunmuyor.", color = StoreMuted, fontSize = 9.sp)
+                } else {
+                    releaseHistory.take(5).forEach { release ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "v${release.versionName} • ${release.publishedAt.ifBlank { "Tarih yok" }}",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (release.notes.isNotBlank()) {
+                                Text(release.notes.take(220), color = StoreMuted, fontSize = 9.sp)
+                            }
+                        }
                     }
                 }
             }
