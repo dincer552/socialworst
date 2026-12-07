@@ -11,10 +11,10 @@
     "versionName": "0.3.253"
   },
   {
-    "id": "dyssh",
-    "name": "DYSSH",
-    "description": "Güvenli SSH istemcisi ve terminal",
-    "icon": "🔐",
+    "id": "zeroclaw-mobile",
+    "name": "ZeroClaw Mobile",
+    "description": "ZeroClaw yapay zekâ ajanını telefondan yönetme ve izleme uygulaması",
+    "icon": "🤖",
     "packageName": "com.dincer552.dyssh",
     "repository": "dincer552/dyssh",
     "assetName": "dyssh.apk",
