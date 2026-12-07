@@ -12,6 +12,7 @@
         <package android:name="com.dincer552.tvremote" />
         <package android:name="com.dincer552.testapk" />
         <package android:name="com.dincer552.testpak2" />
+        <package android:name="com.dincer552.zeroclawmobile" />
     </queries>
     <application
         android:name=".SshClientApplication"
