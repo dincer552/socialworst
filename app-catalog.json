@@ -42,16 +42,5 @@
     "assetName": "tv-remote.apk",
     "versionCode": 10,
     "versionName": "1.0.10"
-  },
-  {
-    "id": "testpak2",
-    "name": "FasterFastMini",
-    "description": "Hızlı refleks ve aksiyon oyunu",
-    "icon": "⚡",
-    "packageName": "com.dincer552.testpak2",
-    "repository": "dincer552/fasterfast",
-    "assetName": "testpak2.apk",
-    "versionCode": 8,
-    "versionName": "1.0.8"
   }
 ]
