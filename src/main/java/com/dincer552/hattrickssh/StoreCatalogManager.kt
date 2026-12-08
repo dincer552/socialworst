@@ -97,6 +97,13 @@ object StoreCatalogManager {
             saveCachedReleases(context, liveReleases)
         }
         usedCache = anyFallback && !anyLive
+        if (anyLive) {
+            // GitHub /releases/latest returns 404 when a repository has only
+            // prereleases. fetchLatestRelease() already checks the releases list
+            // after that response; successful results must clear the probe warning
+            // instead of showing a false GitHub HTTP 404 banner for the whole Store.
+            lastErrorHint = null
+        }
         if (usedCache) {
             lastErrorHint = "GitHub API sınırı veya bazı depolarda release bulunmaması nedeniyle katalog sürümleri gösteriliyor."
         } else if (!anyLive && listings.any { it.release == null }) {
