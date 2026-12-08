@@ -105,6 +105,12 @@ private fun StoreRealAppIcon(
             contentDescription = "$packageName uygulama simgesi",
             modifier = Modifier.size(size)
         )
+    } else if (fallbackEmoji == "zeroclaw-mark") {
+        Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_zeroclaw_mark),
+            contentDescription = "$packageName uygulama simgesi",
+            modifier = Modifier.size(size)
+        )
     } else {
         Text(fallbackEmoji, fontSize = fontSize)
     }

@@ -98,9 +98,13 @@ object StoreCatalogManager {
         }
         usedCache = anyFallback && !anyLive
         if (usedCache) {
-            lastErrorHint = "GitHub API sınırlı; katalog/önbellek sürümleri gösteriliyor."
+            lastErrorHint = "GitHub API sınırı veya bazı depolarda release bulunmaması nedeniyle katalog sürümleri gösteriliyor."
         } else if (!anyLive && listings.any { it.release == null }) {
-            lastErrorHint = "Sürüm bilgisi alınamadı (HTTP $lastHttpCode). Birkaç dakika sonra YENİLE."
+            lastErrorHint = if (lastHttpCode == 404) {
+                "Bazı depolarda yayınlanmış APK release bulunamadı; mevcut katalog sürümleri gösteriliyor."
+            } else {
+                "Bazı uygulamaların sürüm bilgisi alınamadı (HTTP $lastHttpCode). Birkaç dakika sonra YENİLE."
+            }
         }
         listings
     }

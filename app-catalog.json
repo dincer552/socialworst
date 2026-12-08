@@ -47,7 +47,7 @@
     "id": "zeroclaw-mobile",
     "name": "ZeroClaw Mobile",
     "description": "ZeroClaw sunucu ve agent yönetimi için mobil önizleme",
-    "icon": "🦞",
+    "icon": "zeroclaw-mark",
     "packageName": "com.dincer552.zeroclawmobile",
     "repository": "dincer552/zeroclaw-mobil",
     "assetName": "zeroclaw-mobile.apk",
