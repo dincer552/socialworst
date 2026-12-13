@@ -73,7 +73,9 @@ object StoreCatalogManager {
             } else {
                 val fromCache = cached.optJSONObject(id)?.let { jsonToRelease(it) }
                 val fromCatalog = releaseFromCatalogHints(item, repository, assetName)
-                release = fromCache ?: fromCatalog
+                // Prefer the highest known version. A stale local cache must not hide
+                // a newer catalog hint when GitHub API is rate-limited or unavailable.
+                release = listOfNotNull(fromCache, fromCatalog).maxByOrNull { it.versionCode }
                 if (release != null) {
                     anyFallback = true
                     liveReleases.put(id, releaseToJson(release))
