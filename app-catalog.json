@@ -40,13 +40,13 @@
     "packageName": "com.dincer552.tvremote",
     "repository": "dincer552/tv-apk",
     "assetName": "tv-remote.apk",
-    "versionCode": 165,
-    "versionName": "1.0.165"
+    "versionCode": 169,
+    "versionName": "1.0.169"
   },
   {
     "id": "zeroclaw-mobile",
     "name": "ZeroClaw Mobile",
-    "description": "ZeroClaw sunucu ve agent yönetimi için mobil önizleme",
+    "description": "ZeroClaw sunucu ve agent yönetimi için mobil előnézet",
     "icon": "zeroclaw-mark",
     "packageName": "com.dincer552.zeroclawmobile",
     "repository": "dincer552/zeroclaw-mobil",
