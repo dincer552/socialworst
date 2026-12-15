@@ -1,10 +1,32 @@
 name: My App Store Android Build
 
 on:
+  # Publish a new Store APK only when the Store's Android source/build changes.
+  # app-catalog.json is fetched remotely at runtime, so catalog/release changes
+  # in other repositories do not require republishing this application.
   push:
     branches: [ "main" ]
+    paths:
+      - "src/**"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "proguard-rules.pro"
   pull_request:
     branches: [ "main" ]
+    paths:
+      - "src/**"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "proguard-rules.pro"
+  # Manual dispatch intentionally forces a new signed Store APK.
   workflow_dispatch:
 
 permissions:
