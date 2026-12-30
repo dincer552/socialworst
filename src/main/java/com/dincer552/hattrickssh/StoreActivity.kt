@@ -111,6 +111,12 @@ private fun StoreRealAppIcon(
             contentDescription = "$packageName uygulama simgesi",
             modifier = Modifier.size(size)
         )
+    } else if (fallbackEmoji == "teamtophone-mark") {
+        Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_teamtophone_mark),
+            contentDescription = "$packageName uygulama simgesi",
+            modifier = Modifier.size(size)
+        )
     } else {
         Text(fallbackEmoji, fontSize = fontSize)
     }
