@@ -58,7 +58,7 @@
     "id": "teamtophone",
     "name": "TeamToPhone",
     "description": "Microsoft Teams sohbetlerini telefondan görüntüleme",
-    "icon": "📱",
+    "icon": "teamtophone-mark",
     "packageName": "com.dincer.teamtophone",
     "repository": "dincer552/teamtophone-apk",
     "assetName": "TeamToPhone.apk",
