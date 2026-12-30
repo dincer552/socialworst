@@ -66,7 +66,7 @@ object StoreCatalogManager {
             val id = item.getString("id")
             val repository = item.getString("repository")
             val assetName = item.getString("assetName")
-            var release = fetchLatestRelease(repository, assetName)
+            var release = fetchLatestRelease(repository, assetName, item.optInt("versionCode", 0), item.optString("versionName"))
             if (release != null) {
                 anyLive = true
                 liveReleases.put(id, releaseToJson(release))
@@ -191,12 +191,12 @@ object StoreCatalogManager {
         }
     }
 
-    private fun fetchLatestRelease(repository: String, assetName: String): StoreRelease? {
+    private fun fetchLatestRelease(repository: String, assetName: String, catalogVersionCode: Int, catalogVersionName: String): StoreRelease? {
         val latest = getTextOrNull(
             "https://api.github.com/repos/$repository/releases/latest",
             forGithubApi = true
         )
-        parseReleaseAsset(latest, assetName)?.let { return it }
+        parseReleaseAsset(latest, assetName, catalogVersionCode, catalogVersionName)?.let { return it }
 
         val response = getTextOrNull(
             "https://api.github.com/repos/$repository/releases?per_page=5",
@@ -207,26 +207,26 @@ object StoreCatalogManager {
             (0 until releases.length()).asSequence()
                 .map { releases.getJSONObject(it) }
                 .filterNot { it.optBoolean("draft", false) }
-                .mapNotNull { parseReleaseAsset(it, assetName) }
+                .mapNotNull { parseReleaseAsset(it, assetName, catalogVersionCode, catalogVersionName) }
                 .firstOrNull()
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun parseReleaseAsset(response: String?, assetName: String): StoreRelease? {
+    private fun parseReleaseAsset(response: String?, assetName: String, catalogVersionCode: Int, catalogVersionName: String): StoreRelease? {
         if (response.isNullOrBlank()) return null
         return try {
-            parseReleaseAsset(JSONObject(response), assetName)
+            parseReleaseAsset(JSONObject(response), assetName, catalogVersionCode, catalogVersionName)
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun parseReleaseAsset(release: JSONObject, assetName: String): StoreRelease? {
+    private fun parseReleaseAsset(release: JSONObject, assetName: String, catalogVersionCode: Int, catalogVersionName: String): StoreRelease? {
         return try {
             val tag = release.optString("tag_name")
-            val versionCode = tag.substringAfterLast('.').toIntOrNull() ?: return null
+            val versionCode = if (catalogVersionCode > 0 && tag.removePrefix("v") == catalogVersionName.removePrefix("v")) catalogVersionCode else tag.substringAfterLast('.').toIntOrNull() ?: return null
             val assets = release.optJSONArray("assets") ?: return null
             val asset = (0 until assets.length()).asSequence()
                 .map { assets.getJSONObject(it) }
