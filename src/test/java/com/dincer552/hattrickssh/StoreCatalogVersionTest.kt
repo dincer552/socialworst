@@ -21,7 +21,7 @@ class StoreCatalogVersionTest {
 
     @Test fun usesExplicitReleaseVersionCodeWhenCatalogIsStale() {
         assertEquals(5, StoreCatalogManager.resolveReleaseVersionCode(
-            "v2.0.0", "1.0.2", 2, "Release notes\\nVersion-Code: 5\\nTest build"
+            "v2.0.0", "1.0.2", 2, "Release notes\nVersion-Code: 5\nTest build"
         ))
     }
 
