@@ -18,6 +18,12 @@ class StoreCatalogVersionTest {
         assertNull(StoreCatalogManager.resolveReleaseVersionCode("v2.0.0", "1.0.2", 2))
     }
 
+    @Test fun usesExplicitReleaseVersionCodeWhenCatalogIsStale() {
+        assertEquals(5, StoreCatalogManager.resolveReleaseVersionCode(
+            "v2.0.0", "1.0.2", 2, "Release notes\\nVersion-Code: 5\\nTest build"
+        ))
+    }
+
     @Test fun rejectsMissingOrInvalidCatalogVersionCode() {
         assertNull(StoreCatalogManager.resolveReleaseVersionCode("v2.0.0", "2.0.0", 0))
         assertNull(StoreCatalogManager.resolveReleaseVersionCode("v2.0.0", "2.0.0", -1))
