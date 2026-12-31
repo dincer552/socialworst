@@ -36,7 +36,7 @@ data class StoreReleaseHistory(val versionName: String, val publishedAt: String,
 object StoreCatalogManager {
     private const val CATALOG_URL = "https://raw.githubusercontent.com/dincer552/socialworst/main/app-catalog.json"
 
-    /** Semantic-version patch numbers are not Android versionCodes. Only catalog mappings are authoritative. */
+    /** Semantic-version patch numbers are not Android versionCodes; resolve from explicit metadata only. */
     internal fun resolveReleaseVersionCode(
         tag: String,
         catalogVersionName: String,
@@ -50,7 +50,7 @@ object StoreCatalogManager {
         ) return catalogVersionCode
 
         // Release notes can carry the authoritative Android versionCode when the raw catalog CDN is stale.
-        val marker = Regex("""(?im)^\\s*Version-Code\\s*:\\s*(\\d+)\\s*$""")
+        val marker = Regex("""(?im)^\s*Version-Code\s*:\s*(\d+)\s*$""")
             .find(releaseBody)?.groupValues?.getOrNull(1)?.toIntOrNull()
         return marker?.takeIf { it > 0 }
     }
