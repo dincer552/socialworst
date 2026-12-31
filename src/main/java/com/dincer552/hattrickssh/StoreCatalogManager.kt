@@ -35,6 +35,15 @@ data class StoreReleaseHistory(val versionName: String, val publishedAt: String,
 
 object StoreCatalogManager {
     private const val CATALOG_URL = "https://raw.githubusercontent.com/dincer552/socialworst/main/app-catalog.json"
+
+    /** Semantic-version patch numbers are not Android versionCodes. Only catalog mappings are authoritative. */
+    internal fun resolveReleaseVersionCode(tag: String, catalogVersionName: String, catalogVersionCode: Int): Int? {
+        val releaseName = tag.trim().removePrefix("v").removePrefix("V")
+        val catalogName = catalogVersionName.trim().removePrefix("v").removePrefix("V")
+        return catalogVersionCode.takeIf {
+            it > 0 && releaseName.isNotBlank() && releaseName.equals(catalogName, ignoreCase = true)
+        }
+    }
     private const val PREFS = "store_catalog_cache"
     private const val KEY_RELEASES = "releases_json"
 
@@ -50,7 +59,9 @@ object StoreCatalogManager {
         lastHttpCode = 0
         usedCache = false
         val catalogText = try {
-            getText(CATALOG_URL, forGithubApi = false)
+            // Bypass GitHub raw-content CDN caching so a newly committed catalog cannot be paired
+            // with a newer Release tag and produce an invalid versionCode.
+            getText("$CATALOG_URL?ts=${System.currentTimeMillis()}", forGithubApi = false)
         } catch (error: IOException) {
             throw mapNetworkError(error)
         }
@@ -226,7 +237,7 @@ object StoreCatalogManager {
     private fun parseReleaseAsset(release: JSONObject, assetName: String, catalogVersionCode: Int, catalogVersionName: String): StoreRelease? {
         return try {
             val tag = release.optString("tag_name")
-            val versionCode = if (catalogVersionCode > 0 && tag.removePrefix("v") == catalogVersionName.removePrefix("v")) catalogVersionCode else tag.substringAfterLast('.').toIntOrNull() ?: return null
+            val versionCode = resolveReleaseVersionCode(tag, catalogVersionName, catalogVersionCode) ?: return null
             val assets = release.optJSONArray("assets") ?: return null
             val asset = (0 until assets.length()).asSequence()
                 .map { assets.getJSONObject(it) }
@@ -267,6 +278,10 @@ object StoreCatalogManager {
             connectTimeout = 12_000
             readTimeout = 18_000
             setRequestProperty("User-Agent", "My-App-Store-Android/1.0")
+            if (!forGithubApi) {
+                setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0")
+                setRequestProperty("Pragma", "no-cache")
+            }
             if (forGithubApi) {
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
