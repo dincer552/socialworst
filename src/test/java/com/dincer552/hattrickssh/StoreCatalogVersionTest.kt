@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class StoreCatalogVersionTest {
+    // Regression coverage: the store must not derive Android versionCode from a semantic-version patch.
     @Test fun resolvesVersionCodeFromExactCatalogTagMapping() {
         assertEquals(5, StoreCatalogManager.resolveReleaseVersionCode("v2.0.0", "2.0.0", 5))
     }
