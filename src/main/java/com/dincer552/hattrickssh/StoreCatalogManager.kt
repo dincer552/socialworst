@@ -37,12 +37,22 @@ object StoreCatalogManager {
     private const val CATALOG_URL = "https://raw.githubusercontent.com/dincer552/socialworst/main/app-catalog.json"
 
     /** Semantic-version patch numbers are not Android versionCodes. Only catalog mappings are authoritative. */
-    internal fun resolveReleaseVersionCode(tag: String, catalogVersionName: String, catalogVersionCode: Int): Int? {
+    internal fun resolveReleaseVersionCode(
+        tag: String,
+        catalogVersionName: String,
+        catalogVersionCode: Int,
+        releaseBody: String = ""
+    ): Int? {
         val releaseName = tag.trim().removePrefix("v").removePrefix("V")
         val catalogName = catalogVersionName.trim().removePrefix("v").removePrefix("V")
-        return catalogVersionCode.takeIf {
-            it > 0 && releaseName.isNotBlank() && releaseName.equals(catalogName, ignoreCase = true)
-        }
+        if (catalogVersionCode > 0 && releaseName.isNotBlank() &&
+            releaseName.equals(catalogName, ignoreCase = true)
+        ) return catalogVersionCode
+
+        // Release notes can carry the authoritative Android versionCode when the raw catalog CDN is stale.
+        val marker = Regex("""(?im)^\\s*Version-Code\\s*:\\s*(\\d+)\\s*$""")
+            .find(releaseBody)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return marker?.takeIf { it > 0 }
     }
     private const val PREFS = "store_catalog_cache"
     private const val KEY_RELEASES = "releases_json"
@@ -237,7 +247,7 @@ object StoreCatalogManager {
     private fun parseReleaseAsset(release: JSONObject, assetName: String, catalogVersionCode: Int, catalogVersionName: String): StoreRelease? {
         return try {
             val tag = release.optString("tag_name")
-            val versionCode = resolveReleaseVersionCode(tag, catalogVersionName, catalogVersionCode) ?: return null
+            val versionCode = resolveReleaseVersionCode(tag, catalogVersionName, catalogVersionCode, release.optString("body")) ?: return null
             val assets = release.optJSONArray("assets") ?: return null
             val asset = (0 until assets.length()).asSequence()
                 .map { assets.getJSONObject(it) }
