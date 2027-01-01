@@ -2,20 +2,36 @@ package com.dincer552.hattrickssh
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -81,48 +97,119 @@ fun SignerSetupDialog(onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("GitHub deposunu imzalamaya bağla", style = MaterialTheme.typography.titleMedium) },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(StoreColors.EmeraldSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_key),
+                        contentDescription = null,
+                        tint = StoreColors.Emerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text("İmzalamaya Bağla", style = MaterialTheme.typography.titleLarge)
+            }
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
-                    "Repo linkini yapıştır. Anahtar VM'de kayıtlıysa JKS istemeden bağlanır.",
-                    style = MaterialTheme.typography.bodySmall
+                    "GitHub repo linkini yapıştır. Anahtar VM'de kayıtlıysa JKS istemeden bağlanır.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StoreColors.TextSecondary
                 )
                 OutlinedTextField(
                     value = repositoryUrl,
                     onValueChange = { repositoryUrl = it; applyRepositoryDefaults(it) },
                     label = { Text("GitHub repo bağlantısı") },
                     placeholder = { Text("https://github.com/kullanici/proje") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     textStyle = MaterialTheme.typography.bodySmall
                 )
-                Text("Anahtar profili: $keyId", style = MaterialTheme.typography.bodySmall)
-                TextButton(
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = StoreColors.SurfaceElevated,
+                    border = BorderStroke(1.dp, StoreColors.Border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Anahtar profili",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StoreColors.TextSecondary
+                        )
+                        Text(
+                            keyId,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StoreColors.Emerald
+                        )
+                    }
+                }
+                OutlinedButton(
                     onClick = { filePicker.launch(arrayOf("*/*")) },
                     enabled = !busy,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (keystoreUri != null) StoreColors.Emerald.copy(alpha = 0.6f) else StoreColors.BorderStrong
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(if (keystoreUri == null) "İLK KAYIT İÇİN JKS SEÇ (GEREKİRSE)" else "JKS SEÇİLDİ • DEĞİŞTİR")
+                    Text(
+                        if (keystoreUri == null) "İLK KAYIT İÇİN JKS SEÇ (GEREKİRSE)"
+                        else "JKS SEÇİLDİ • DEĞİŞTİR",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (keystoreUri != null) StoreColors.Emerald else StoreColors.TextPrimary
+                    )
                 }
                 if (keystoreUri != null) {
                     OutlinedTextField(
-                        value = packageName, onValueChange = { packageName = it },
+                        value = packageName,
+                        onValueChange = { packageName = it },
                         label = { Text("Android paket adı") },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         textStyle = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
-                        value = keyAlias, onValueChange = { keyAlias = it },
+                        value = keyAlias,
+                        onValueChange = { keyAlias = it },
                         label = { Text("JKS alias") },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         textStyle = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
-                        value = keyPassword, onValueChange = { keyPassword = it },
+                        value = keyPassword,
+                        onValueChange = { keyPassword = it },
                         label = { Text("JKS / anahtar parolası") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         textStyle = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -131,25 +218,47 @@ fun SignerSetupDialog(onDismiss: () -> Unit) {
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(if (showServerSettings) "SUNUCU AYARLARINI GİZLE" else "SUNUCU AYARLARI")
+                    Text(
+                        if (showServerSettings) "SUNUCU AYARLARINI GİZLE" else "SUNUCU AYARLARI",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = StoreColors.Sky
+                    )
                 }
                 if (showServerSettings) {
                     OutlinedTextField(
-                        value = serviceUrl, onValueChange = { serviceUrl = it },
+                        value = serviceUrl,
+                        onValueChange = { serviceUrl = it },
                         label = { Text("İmza sunucusu") },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         textStyle = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
-                        value = adminToken, onValueChange = { adminToken = it },
+                        value = adminToken,
+                        onValueChange = { adminToken = it },
                         label = { Text("Yönetici token (bir kez girilir)") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         textStyle = MaterialTheme.typography.bodySmall
                     )
                 }
-                Text(status, style = MaterialTheme.typography.bodySmall)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(11.dp),
+                    color = StoreColors.Background.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, StoreColors.Border)
+                ) {
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StoreColors.TextSecondary,
+                        modifier = Modifier.padding(11.dp)
+                    )
+                }
             }
         },
         confirmButton = {
@@ -158,6 +267,11 @@ fun SignerSetupDialog(onDismiss: () -> Unit) {
                     adminToken.isNotBlank() && repositoryUrl.isNotBlank() &&
                     keyId.matches(Regex("[a-z0-9][a-z0-9._-]{1,63}")) &&
                     (keystoreUri == null || (packageName.isNotBlank() && keyAlias.isNotBlank() && keyPassword.isNotBlank())),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = StoreColors.Emerald,
+                    contentColor = StoreColors.OnEmerald
+                ),
                 onClick = {
                     busy = true
                     status = "Repo imzalama sunucusuna bağlanıyor…"
@@ -187,15 +301,21 @@ fun SignerSetupDialog(onDismiss: () -> Unit) {
                 Text(
                     when {
                         busy -> "BAĞLANIYOR…"
-                        keystoreUri != null -> "REPOYU BAĞLA VE ANAHTARI KAYDET"
+                        keystoreUri != null -> "KAYDET VE BAĞLA"
                         else -> "REPOYU BAĞLA"
-                    }
+                    },
+                    style = MaterialTheme.typography.labelLarge
                 )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) { Text("KAPAT") }
+            TextButton(onClick = onDismiss, enabled = !busy) {
+                Text("KAPAT", color = StoreColors.TextSecondary)
+            }
         },
-        shape = RoundedCornerShape(18.dp)
+        shape = RoundedCornerShape(22.dp),
+        containerColor = StoreColors.Surface,
+        titleContentColor = StoreColors.TextPrimary,
+        textContentColor = StoreColors.TextPrimary
     )
 }

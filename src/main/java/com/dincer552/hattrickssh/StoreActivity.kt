@@ -1,8 +1,6 @@
 package com.dincer552.hattrickssh
 
 import android.app.DownloadManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -13,42 +11,40 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -57,70 +53,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import org.json.JSONArray
-import org.json.JSONObject
-import androidx.work.WorkManager
-
-private val StoreBackground = Color(0xFF080D12)
-private val StorePanel = Color(0xFF121B24)
-private val StoreGreen = Color(0xFF38D98A)
-private val StoreMuted = Color(0xFF91A1B2)
-
-@Composable
-private fun StoreRealAppIcon(
-    packageName: String,
-    fallbackEmoji: String,
-    size: androidx.compose.ui.unit.Dp,
-    fontSize: androidx.compose.ui.unit.TextUnit
-) {
-    val context = LocalContext.current
-    val iconBitmap = remember(packageName) {
-        try {
-            val drawable = context.packageManager.getApplicationIcon(packageName)
-            val width = drawable.intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(192) ?: 96
-            val height = drawable.intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(192) ?: 96
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            drawable.setBounds(0, 0, width, height)
-            drawable.draw(canvas)
-            bitmap.asImageBitmap()
-        } catch (_: Exception) {
-            null
-        }
-    }
-    if (iconBitmap != null) {
-        Image(
-            bitmap = iconBitmap,
-            contentDescription = "$packageName uygulama simgesi",
-            modifier = Modifier.size(size)
-        )
-    } else if (fallbackEmoji == "zeroclaw-mark") {
-        Image(
-            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_zeroclaw_mark),
-            contentDescription = "$packageName uygulama simgesi",
-            modifier = Modifier.size(size)
-        )
-    } else if (fallbackEmoji == "teamtophone-mark") {
-        Image(
-            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_teamtophone_mark),
-            contentDescription = "$packageName uygulama simgesi",
-            modifier = Modifier.size(size)
-        )
-    } else {
-        Text(fallbackEmoji, fontSize = fontSize)
-    }
-}
 
 private const val MANUAL_QUEUE_PREFS = "store_manual_update_queue"
 private const val MANUAL_QUEUE_IDS = "queue_ids"
@@ -167,8 +107,10 @@ class StoreActivity : ComponentActivity() {
             "installAppId" to intent?.getStringExtra("install_app_id"),
             "savedInstanceState" to (savedInstanceState != null)
         ))
-        window.statusBarColor = android.graphics.Color.rgb(8, 13, 18)
-        window.navigationBarColor = android.graphics.Color.BLACK
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         // Manual update downloads are now queued by the store UI. Stop the legacy
         // parallel prefetch worker so it cannot bypass the per-app FIFO queue.
         try {
@@ -180,12 +122,7 @@ class StoreActivity : ComponentActivity() {
         captureInstallRequest(intent)
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = StoreGreen,
-                background = StoreBackground,
-                surface = StorePanel,
-                onSurface = Color.White
-            )) {
+            MyAppStoreTheme {
                 StoreScreen(
                     installRequest = installRequestState.value,
                     statusRefreshKey = resumeRevision.intValue,
@@ -943,9 +880,68 @@ private fun StoreScreen(
         }
     }
 
-    Surface(Modifier.fillMaxSize(), color = StoreBackground) {
+    var selectedFilter by remember { mutableStateOf(StoreFilter.ALL) }
+    val appStates = remember(apps, catalogRevision, statusRefreshKey) {
+        apps.associate { app ->
+            val installedCode = getInstalledVersionCode(context, app.packageName)
+            app.id to resolveStorePackageState(installedCode, app.release?.versionCode?.toLong())
+        }
+    }
+    val filterCounts = remember(apps, appStates) {
+        mapOf(
+            StoreFilter.ALL to apps.size,
+            StoreFilter.UPDATES to apps.count { appStates[it.id] == StorePackageState.UPDATE_AVAILABLE },
+            StoreFilter.UP_TO_DATE to apps.count { appStates[it.id] == StorePackageState.UP_TO_DATE },
+            StoreFilter.NOT_INSTALLED to apps.count { appStates[it.id] == StorePackageState.NOT_INSTALLED }
+        )
+    }
+    val filteredApps = remember(apps, appStates, selectedFilter) {
+        when (selectedFilter) {
+            StoreFilter.ALL -> apps
+            StoreFilter.UPDATES -> apps.filter { appStates[it.id] == StorePackageState.UPDATE_AVAILABLE }
+            StoreFilter.UP_TO_DATE -> apps.filter { appStates[it.id] == StorePackageState.UP_TO_DATE }
+            StoreFilter.NOT_INSTALLED -> apps.filter { appStates[it.id] == StorePackageState.NOT_INSTALLED }
+        }
+    }
+    val activeDownloadAppName = remember(activeDownloadAppId, downloadId, apps) {
+        if (downloadId != null && activeDownloadAppId != null) {
+            apps.firstOrNull { it.id == activeDownloadAppId }?.name
+        } else null
+    }
+    val readyCount = remember(apps, readyOrder, catalogRevision) {
+        apps.count { app ->
+            app.release?.let {
+                StoreUpdateNotifications.hasReadyVersion(context, app.id, it.versionCode.toLong())
+            } ?: false
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                drawRect(color = StoreColors.Background)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            StoreColors.Emerald.copy(alpha = 0.11f),
+                            StoreColors.BackgroundGlow.copy(alpha = 0.45f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.88f, size.height * 0.04f),
+                        radius = size.maxDimension * 0.58f
+                    )
+                )
+            }
+    ) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .widthIn(max = 720.dp)
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             val refreshTransition = rememberInfiniteTransition(label = "catalog-refresh")
@@ -955,74 +951,113 @@ private fun StoreScreen(
                 animationSpec = infiniteRepeatable(animation = tween(850, easing = LinearEasing)),
                 label = "refresh-rotation"
             )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("MY APP STORE", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                OutlinedButton(
-                    onClick = {
-                        StoreUpdateTrace.record(context, "diagnostics", "log_button_tapped", "User opened system diagnostics")
-                        showTraceLog = true
-                    },
-                    modifier = Modifier.size(46.dp, 48.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                    shape = RoundedCornerShape(24.dp)
-                ) { Text("LOG", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
-                OutlinedButton(
-                    onClick = {
-                        StoreUpdateTrace.record(context, "diagnostics", "vm_upload_started", "User sent My App Store diagnostics to central VM")
-                        Toast.makeText(context, "Loglar VM'ye gönderiliyor…", Toast.LENGTH_SHORT).show()
-                        VmLogSender.send(context, StoreUpdateTrace.exportJson(context)) { result ->
-                            result.onSuccess { count ->
-                                StoreUpdateTrace.record(context, "diagnostics", "vm_upload_success", "Central VM accepted $count events")
-                                Toast.makeText(context, "Loglar VM'ye gönderildi ($count olay).", Toast.LENGTH_LONG).show()
-                            }.onFailure { error ->
-                                StoreUpdateTrace.exception(context, "vm_upload_failed", error)
-                                Toast.makeText(context, "Log gönderilemedi: ${error.message}", Toast.LENGTH_LONG).show()
-                            }
+            Spacer(Modifier.height(4.dp))
+            StoreHeaderBar(
+                appCount = apps.size,
+                updateCount = filterCounts[StoreFilter.UPDATES] ?: 0,
+                loading = loading,
+                refreshRotation = refreshRotation,
+                onOpenLogs = {
+                    StoreUpdateTrace.record(context, "diagnostics", "log_button_tapped", "User opened system diagnostics")
+                    showTraceLog = true
+                },
+                onSendVmLogs = {
+                    StoreUpdateTrace.record(context, "diagnostics", "vm_upload_started", "User sent My App Store diagnostics to central VM")
+                    Toast.makeText(context, "Loglar VM'ye gönderiliyor…", Toast.LENGTH_SHORT).show()
+                    VmLogSender.send(context, StoreUpdateTrace.exportJson(context)) { result ->
+                        result.onSuccess { count ->
+                            StoreUpdateTrace.record(context, "diagnostics", "vm_upload_success", "Central VM accepted $count events")
+                            Toast.makeText(context, "Loglar VM'ye gönderildi ($count olay).", Toast.LENGTH_LONG).show()
+                        }.onFailure { error ->
+                            StoreUpdateTrace.exception(context, "vm_upload_failed", error)
+                            Toast.makeText(context, "Log gönderilemedi: ${error.message}", Toast.LENGTH_LONG).show()
                         }
-                    },
-                    modifier = Modifier.size(46.dp, 48.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                    shape = RoundedCornerShape(24.dp)
-                ) { Text("VM", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
-                OutlinedButton(
-                    onClick = { showSettingsMenu = true },
-                    modifier = Modifier.size(52.dp, 48.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    Text("⚙", fontSize = 23.sp)
+                    }
+                },
+                onOpenSettings = { showSettingsMenu = true },
+                onRefresh = {
+                    StoreUpdateTrace.record(context, "catalog", "manual_refresh_tapped", "User tapped refresh button")
+                    refreshCatalog()
                 }
-                OutlinedButton(
-                    onClick = {
-                        StoreUpdateTrace.record(context, "catalog", "manual_refresh_tapped", "User tapped refresh button")
-                        refreshCatalog()
-                    },
-                    enabled = !loading,
-                    modifier = Modifier.size(52.dp, 48.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    Text(
-                        "↻",
-                        fontSize = 30.sp,
-                        modifier = Modifier.graphicsLayer { rotationZ = if (loading) refreshRotation else 0f }
-                    )
-                }
-            }
-            if (loading && apps.isEmpty()) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("Uygulamalar kontrol ediliyor…", color = StoreMuted, fontSize = 12.sp)
-            }
-            loadError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp) }
-            installError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp) }
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            )
+
+            AnimatedVisibility(
+                visible = loading && apps.isEmpty(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
             ) {
-                items(apps, key = { it.id }) { app ->
-                    StoreAppCard(
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    color = StoreColors.Surface
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape),
+                            color = StoreColors.Emerald,
+                            trackColor = StoreColors.SurfaceMuted
+                        )
+                        Text(
+                            "Uygulama kataloğu kontrol ediliyor…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StoreColors.TextSecondary
+                        )
+                    }
+                }
+            }
+
+            loadError?.let { StoreNoticeBanner(message = it, isError = true) }
+            installError?.let { StoreNoticeBanner(message = it, isError = true, onDismiss = { installError = null }) }
+
+            if (apps.isNotEmpty()) {
+                StoreStatusHeroCard(
+                    activeAppName = activeDownloadAppName,
+                    downloadPercent = downloadPercent,
+                    queuedCount = updateQueueIds.size,
+                    readyCount = readyCount,
+                    updateCount = filterCounts[StoreFilter.UPDATES] ?: 0
+                )
+                StoreFilterStrip(
+                    selected = selectedFilter,
+                    counts = filterCounts,
+                    onSelect = { selectedFilter = it }
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (filteredApps.isEmpty() && !loading) {
+                    item {
+                        StoreEmptyStateCard(
+                            title = if (apps.isEmpty()) "Katalog henüz boş" else "Bu filtrede uygulama yok",
+                            description = if (apps.isEmpty()) {
+                                "Yenile düğmesine dokunarak app-catalog.json dosyasını tekrar yükleyebilirsin."
+                            } else {
+                                "Seçili durumda listelenecek uygulama bulunamadı."
+                            },
+                            onResetFilter = if (apps.isNotEmpty() && selectedFilter != StoreFilter.ALL) {
+                                { selectedFilter = StoreFilter.ALL }
+                            } else null
+                        )
+                    }
+                }
+                items(filteredApps, key = { it.id }) { app ->
+                    val pkgState = appStates[app.id] ?: StorePackageState.NOT_INSTALLED
+                    StorePolishedAppCard(
                         app = app,
                         context = context,
+                        packageState = pkgState,
                         busy = false,
                         isUpdating = activeDownloadAppId == app.id && downloadId != null,
                         isValidating = validatingAppId == app.id,
@@ -1034,7 +1069,6 @@ private fun StoreScreen(
                         isInstalling = installingAppId == app.id,
                         isFirstReady = readyOrder.firstOrNull() == app.id || readyOrder.isEmpty(),
                         downloadPercent = if (activeDownloadAppId == app.id) downloadPercent else 0,
-                        refreshKey = "$catalogRevision:$statusRefreshKey",
                         onOpenDetails = {
                             StoreUpdateTrace.record(context, "app_card", "details_opened", "User opened app details",
                                 extra = mapOf("appId" to app.id, "packageName" to app.packageName))
@@ -1096,35 +1130,20 @@ private fun StoreScreen(
         }
     }
     if (showSettingsMenu) {
-        AlertDialog(
-            onDismissRequest = { showSettingsMenu = false },
-            title = { Text("Ayarlar", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = { showSettingsMenu = false; showSignerSettings = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("İMZALAMA") }
-                    OutlinedButton(
-                        onClick = {
-                            showSettingsMenu = false
-                            StoreUpdateTrace.record(context, "diagnostics", "log_opened_from_settings", "System diagnostics opened from settings")
-                            showTraceLog = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("SİSTEM LOGLARI") }
-                }
+        StoreSettingsDialog(
+            onOpenSigning = { showSettingsMenu = false; showSignerSettings = true },
+            onOpenLogs = {
+                showSettingsMenu = false
+                StoreUpdateTrace.record(context, "diagnostics", "log_opened_from_settings", "System diagnostics opened from settings")
+                showTraceLog = true
             },
-            confirmButton = { TextButton(onClick = { showSettingsMenu = false }) { Text("KAPAT") } },
-            containerColor = StorePanel,
-            titleContentColor = Color.White,
-            textContentColor = Color.White
+            onDismiss = { showSettingsMenu = false }
         )
     }
-    if (selectedApp != null) StoreAppDetailsDialog(app = selectedApp!!, onDismiss = { selectedApp = null })
+    if (selectedApp != null) StoreAppDetailsDialogPolished(app = selectedApp!!, onDismiss = { selectedApp = null })
     if (showSignerSettings) SignerSetupDialog(onDismiss = { showSignerSettings = false })
     if (showTraceLog) {
-        UpdateTraceDialog(
+        UpdateTraceDialogPolished(
             json = StoreUpdateTrace.exportJson(context),
             onDismiss = { showTraceLog = false },
             onShare = {
@@ -1157,320 +1176,6 @@ private fun StoreScreen(
             }
         )
     }
-}
-
-@Composable
-private fun StoreAppCard(
-    app: StoreAppListing,
-    context: Context,
-    busy: Boolean,
-    isUpdating: Boolean = false,
-    isValidating: Boolean = false,
-    isQueued: Boolean = false,
-    queuePosition: Int = 0,
-    isReady: Boolean = false,
-    isInstalling: Boolean = false,
-    isFirstReady: Boolean = true,
-    downloadPercent: Int = 0,
-    refreshKey: String,
-    onOpenDetails: () -> Unit,
-    onInstall: () -> Unit
-) {
-    val installedCode = remember(app.packageName, refreshKey) { getInstalledVersionCode(context, app.packageName) }
-    val release = app.release
-    val packageState = resolveStorePackageState(installedCode, release?.versionCode?.toLong())
-    val status = when {
-        isInstalling -> "Kurulum onayı bekleniyor"
-        isValidating -> "Paket kontrol ediliyor…"
-        isUpdating -> "İndiriliyor • $downloadPercent%"
-        isQueued -> "Sırada • $queuePosition"
-        isReady -> "Kurulmaya hazır"
-        else -> when (packageState) {
-            StorePackageState.NOT_INSTALLED -> if (release == null) "Kurulu değil • Release bekleniyor" else "Yüklenmedi"
-            StorePackageState.INSTALLED -> "Kurulu • Sürüm bilgisi yok"
-            StorePackageState.UPDATE_AVAILABLE -> "Güncelleme mevcut"
-            StorePackageState.UP_TO_DATE -> "Yüklü • Güncel"
-        }
-    }
-    Card(
-        colors = CardDefaults.cardColors(containerColor = StorePanel),
-        shape = RoundedCornerShape(13.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenDetails)) {
-                StoreRealAppIcon(
-                    packageName = app.packageName,
-                    fallbackEmoji = app.icon,
-                    size = 34.dp,
-                    fontSize = 25.sp
-                )
-                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                    Text(app.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text(app.description, color = StoreMuted, fontSize = 11.sp)
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(release?.versionName ?: "Sürüm bekleniyor", color = StoreMuted, fontSize = 10.sp)
-                Text(
-                    status,
-                    color = if (isUpdating || isValidating || isReady || isInstalling || isQueued ||
-                        packageState == StorePackageState.UPDATE_AVAILABLE || packageState == StorePackageState.UP_TO_DATE
-                    ) StoreGreen else StoreMuted,
-                    fontSize = 10.sp
-                )
-            }
-            if (release != null) {
-                val canStartUpdate = packageState == StorePackageState.NOT_INSTALLED ||
-                    packageState == StorePackageState.UPDATE_AVAILABLE
-                // The install FIFO must not block downloading another app.
-                // Only a prepared APK waits for its turn to open Android's installer.
-                val buttonEnabled = !busy && !isUpdating && !isValidating && !isQueued && !isInstalling &&
-                    if (isReady) isFirstReady else canStartUpdate
-                val buttonShouldBeGreen = isReady && isFirstReady || !isReady && canStartUpdate
-                val buttonLabel = when {
-                    isInstalling -> "KURULUM BEKLENİYOR…"
-                    isValidating -> "PAKET KONTROL EDİLİYOR…"
-                    isUpdating -> "İNDİRİLİYOR • $downloadPercent%"
-                    isQueued -> "SIRADA • $queuePosition"
-                    isReady -> "KUR • ${release.versionName}"
-                    packageState == StorePackageState.NOT_INSTALLED -> "YÜKLE"
-                    packageState == StorePackageState.INSTALLED -> "KURULU"
-                    packageState == StorePackageState.UPDATE_AVAILABLE -> "GÜNCELLE • ${release.versionName}"
-                    else -> "ZATEN GÜNCEL"
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (buttonShouldBeGreen && buttonEnabled) StoreGreen else Color(0xFF2E3943))
-                        .clickable(enabled = buttonEnabled, onClick = onInstall),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isUpdating) {
-                        Box(
-                            Modifier
-                                .align(Alignment.CenterStart)
-                                .fillMaxHeight()
-                                .fillMaxWidth((downloadPercent.coerceIn(0, 100) / 100f))
-                                .background(StoreGreen)
-                        )
-                    }
-                    Text(
-                        buttonLabel,
-                        color = if (isUpdating || buttonShouldBeGreen && buttonEnabled) Color(0xFF07130D) else Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            Text("Paket: ${app.packageName}", color = Color(0xFF718293), fontSize = 9.sp)
-        }
-    }
-}
-
-@Composable
-private fun StoreAppDetailsDialog(app: StoreAppListing, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    var buildStatus by remember(app.repository) { mutableStateOf<GithubBuildStatus?>(null) }
-    var buildLoading by remember(app.repository) { mutableStateOf(true) }
-    var buildError by remember(app.repository) { mutableStateOf<String?>(null) }
-    var releaseHistory by remember(app.repository) { mutableStateOf<List<StoreReleaseHistory>>(emptyList()) }
-    var releaseHistoryLoading by remember(app.repository) { mutableStateOf(true) }
-    var refreshStatus by remember(app.repository) { mutableIntStateOf(0) }
-
-    LaunchedEffect(app.repository, refreshStatus) {
-        buildLoading = true
-        buildError = null
-        try {
-            do {
-                buildStatus = GithubBuildStatusClient.fetchLatest(app.repository)
-                if (buildStatus?.isActive == true) delay(12_000)
-            } while (buildStatus?.isActive == true)
-        } catch (error: Exception) {
-            buildError = error.message ?: "GitHub Actions build bilgisi alınamadı."
-        } finally {
-            buildLoading = false
-        }
-    }
-
-    LaunchedEffect(app.repository, refreshStatus) {
-        releaseHistoryLoading = true
-        try {
-            releaseHistory = StoreCatalogManager.loadReleaseHistory(app.repository)
-        } catch (_: Exception) {
-            releaseHistory = emptyList()
-        } finally {
-            releaseHistoryLoading = false
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StoreRealAppIcon(
-                    packageName = app.packageName,
-                    fallbackEmoji = app.icon,
-                    size = 40.dp,
-                    fontSize = 27.sp
-                )
-                Text(app.name, modifier = Modifier.padding(start = 10.dp), fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                Text(app.description, color = StoreMuted, fontSize = 12.sp)
-
-                Text("UYGULAMA BİLGİLERİ", color = StoreGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Text("Paket adı: ${app.packageName}", fontSize = 10.sp)
-                Text("GitHub deposu: ${app.repository}", fontSize = 10.sp)
-                Text("Katalog sürümü: ${app.release?.versionName?.let { "v$it" } ?: "Bilinmiyor"}", fontSize = 10.sp)
-
-                Spacer(Modifier.height(3.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("GITHUB ACTIONS • MAIN", color = StoreGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    TextButton(onClick = { refreshStatus++ }, enabled = !buildLoading && !releaseHistoryLoading) {
-                        Text("YENİLE", fontSize = 10.sp)
-                    }
-                }
-
-                if (buildLoading && buildStatus == null) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text("Aktif build durumu kontrol ediliyor…", color = StoreMuted, fontSize = 10.sp)
-                }
-                buildError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 10.sp) }
-                buildStatus?.let { build ->
-                    val statusColor = when {
-                        build.isActive -> Color(0xFFFFC857)
-                        build.conclusion == "success" -> StoreGreen
-                        build.conclusion == "failure" || build.conclusion == "cancelled" -> Color(0xFFFF8A80)
-                        else -> StoreMuted
-                    }
-                    Text(build.statusLabel, color = statusColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Text(build.workflowName, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Build #${build.id} • ${build.branch} • ${build.event}", color = StoreMuted, fontSize = 9.sp)
-                    if (build.displayTitle.isNotBlank()) {
-                        Text(build.displayTitle, color = StoreMuted, fontSize = 10.sp)
-                    }
-                    Text("Başlangıç: ${build.createdAt.replace("T", " ").removeSuffix("Z")} UTC", color = StoreMuted, fontSize = 9.sp)
-                    if (build.updatedAt != build.createdAt) {
-                        Text("Son güncelleme: ${build.updatedAt.replace("T", " ").removeSuffix("Z")} UTC", color = StoreMuted, fontSize = 9.sp)
-                    }
-                    build.jobs.filter { it.failedSteps.isNotEmpty() }.forEach { job ->
-                        Text("Hatalı görev: ${job.name}", color = Color(0xFFFF8A80), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        job.failedSteps.forEach { step ->
-                            Text("• $step", color = Color(0xFFFF8A80), fontSize = 9.sp)
-                        }
-                    }
-                    if (build.htmlUrl.startsWith("https://github.com/")) {
-                        TextButton(onClick = {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(build.htmlUrl)))
-                        }) {
-                            Text("BUILD AYRINTILARINI GITHUB'DA AÇ", fontSize = 9.sp)
-                        }
-                    }
-                    if (build.isActive) {
-                        Text("Build devam ederken durum otomatik yenilenir.", color = StoreMuted, fontSize = 9.sp)
-                    }
-                }
-                if (!buildLoading && buildStatus == null && buildError == null) {
-                    Text("main dalında henüz GitHub Actions build kaydı yok.", color = StoreMuted, fontSize = 10.sp)
-                }
-
-                Spacer(Modifier.height(3.dp))
-                Text("GITHUB RELEASE", color = StoreGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                if (app.release != null) {
-                    val releaseVersion = app.release.versionName.let { if (it.startsWith("v")) it else "v$it" }
-                    Text("Yayınlanan sürüm: $releaseVersion", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Sürüm kodu: ${app.release.versionCode}", color = StoreMuted, fontSize = 9.sp)
-                    TextButton(onClick = {
-                        context.startActivity(
-                            Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse("https://github.com/${app.repository}/releases/tag/$releaseVersion")
-                            )
-                        )
-                    }) {
-                        Text("SON RELEASE'İ GITHUB'DA AÇ", fontSize = 9.sp)
-                    }
-                } else {
-                    Text("Katalogda yayınlanmış APK release bilgisi bulunamadı.", color = StoreMuted, fontSize = 10.sp)
-                }
-
-                Text("Son sürümler", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 10.sp)
-                if (releaseHistoryLoading) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                } else if (releaseHistory.isEmpty()) {
-                    Text("Release geçmişi alınamadı veya bu depoda yayın bulunmuyor.", color = StoreMuted, fontSize = 9.sp)
-                } else {
-                    releaseHistory.take(5).forEach { release ->
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                "v${release.versionName} • ${release.publishedAt.ifBlank { "Tarih yok" }}",
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            if (release.notes.isNotBlank()) {
-                                Text(release.notes.take(220), color = StoreMuted, fontSize = 9.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("KAPAT") } },
-        containerColor = StorePanel,
-        titleContentColor = Color.White,
-        textContentColor = Color.White
-    )
-}
-
-@Composable
-private fun UpdateTraceDialog(
-    json: String,
-    onDismiss: () -> Unit,
-    onShare: () -> Unit,
-    onCopy: () -> Unit,
-    onClear: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Sistem logları • ${StoreUpdateTrace.timelineCount(LocalContext.current)} olay", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                Text(
-                    "PAYLAŞ, tüm JSON tanılama dosyasını ek olarak gönderir. Zaman çizelgesi; kuyruk, indirme, doğrulama, izin, FileProvider, Android kurulum ekranı, bekleme süreleri, Activity yaşam döngüsü ve hataları içerir.",
-                    color = StoreMuted,
-                    fontSize = 11.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(json.takeLast(16000), color = Color.White, fontSize = 9.sp)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onCopy) { Text("KOPYALA") }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onShare) { Text("PAYLAŞ") }
-                TextButton(onClick = onClear) { Text("TEMİZLE") }
-                TextButton(onClick = onDismiss) { Text("KAPAT") }
-            }
-        },
-        containerColor = StorePanel,
-        titleContentColor = Color.White,
-        textContentColor = Color.White
-    )
 }
 
 @Suppress("DEPRECATION")
