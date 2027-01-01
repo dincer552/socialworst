@@ -232,12 +232,12 @@ object StoreCatalogManager {
         )
         if (!atom.isNullOrBlank()) {
             val entries = Regex(
-                """(?is)<entry\\b[^>]*>(.*?)</entry>"""
+                """(?is)<entry\b[^>]*>(.*?)</entry>"""
             ).findAll(atom).mapNotNull { match ->
                 val entry = match.groupValues[1]
                 fun field(name: String): String {
                     val raw = Regex(
-                        """(?is)<$name\\b[^>]*>(.*?)</$name>"""
+                        """(?is)<$name\b[^>]*>(.*?)</$name>"""
                     ).find(entry)?.groupValues?.getOrNull(1).orEmpty()
                     return raw.replace("<![CDATA[", "").replace("]]>", "")
                         .replace("&lt;", "<").replace("&gt;", ">")
@@ -249,7 +249,7 @@ object StoreCatalogManager {
                 val rawDate = field("published").ifBlank { field("updated") }
                 val date = rawDate.takeIf { it.length >= 10 }?.take(10).orEmpty()
                 val notes = field("content").replace(Regex("""(?is)<[^>]+>"""), " ")
-                    .replace(Regex("""\\s+"""), " ").trim()
+                    .replace(Regex("""\s+"""), " ").trim()
                 StoreReleaseHistory(tag, date, notes)
             }.take(10).toList()
             if (entries.isNotEmpty()) {
