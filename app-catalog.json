@@ -75,5 +75,16 @@
     "assetName": "klasor.apk",
     "versionCode": 8,
     "versionName": "1.0.7"
+  },
+  {
+    "id": "aramalar",
+    "name": "Aramalar",
+    "description": "Arama geçmişi, kişiler ve ses kayıtlarını yönetme",
+    "icon": "📞",
+    "packageName": "com.dincer.aramalar",
+    "repository": "dincer552/aramalar",
+    "assetName": "aramalar.apk",
+    "versionCode": 1,
+    "versionName": "1.0.0"
   }
 ]
