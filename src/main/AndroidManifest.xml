@@ -14,6 +14,7 @@
         <package android:name="com.dincer552.testpak2" />
         <package android:name="com.dincer552.zeroclawmobile" />
         <package android:name="com.dincer.teamtophone" />
+        <package android:name="com.aistudio.klasorum.vzrkqm" />
     </queries>
     <application
         android:name=".SshClientApplication"
