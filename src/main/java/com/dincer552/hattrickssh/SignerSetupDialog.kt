@@ -61,6 +61,11 @@ fun SignerSetupDialog(onDismiss: () -> Unit) {
                 packageName = "com.dincer552.instaviewer"
                 keyAlias = "hattrickssh"
             }
+            "https://github.com/dincer552/klasor", "dincer552/klasor" -> {
+                keyId = "klasor"
+                packageName = "com.aistudio.klasorum.vzrkqm"
+                keyAlias = "upload"
+            }
             else -> {
                 val parts = cleaned.removePrefix("https://github.com/").removePrefix("http://github.com/")
                     .split("/").filter { it.isNotBlank() }
