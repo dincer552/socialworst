@@ -271,6 +271,14 @@ fun StoreAppDetailsDialogPolished(app: StoreAppListing, onDismiss: () -> Unit) {
                     }
                     buildError?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = StoreColors.Error)
+                        ExternalLinkPill(
+                            label = "GitHub Actions sayfasını aç",
+                            onClick = {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${app.repository}/actions"))
+                                )
+                            }
+                        )
                     }
                     buildStatus?.let { build ->
                         val statusColor = when {
@@ -406,7 +414,8 @@ fun StoreAppDetailsDialogPolished(app: StoreAppListing, onDismiss: () -> Unit) {
                         )
                     } else if (releaseHistory.isEmpty()) {
                         Text(
-                            "Release geçmişi alınamadı veya bu depoda yayın bulunmuyor.",
+                            StoreCatalogManager.lastReleaseHistoryError
+                                ?: "Bu depoda henüz yayınlanmış sürüm bulunmuyor.",
                             style = MaterialTheme.typography.bodySmall,
                             color = StoreColors.TextSecondary
                         )
