@@ -17,7 +17,7 @@ class StoreDownloadFailureTest {
     fun reportsForbiddenReleaseAssetForHttp403() {
         val message = describeStoreDownloadFailure("Klasörüm", 403)
         assertTrue(message.contains("HTTP 403"))
-        assertTrue(message.contains("erişimi"))
+        assertTrue(message.contains("herkese açık"))
     }
 
     @Test
