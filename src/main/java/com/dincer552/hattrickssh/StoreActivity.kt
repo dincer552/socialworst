@@ -84,7 +84,7 @@ internal fun describeStoreDownloadFailure(appName: String, reason: Int): String 
         reason == DownloadManager.ERROR_DEVICE_NOT_FOUND -> "İndirme hedef depolama alanı bulunamadı."
         reason == DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "Hedef APK dosyası zaten mevcut; eski indirme kaydını temizleyip yeniden deneyin."
         reason == DownloadManager.ERROR_FILE_ERROR -> "APK dosyası cihaza yazılamadı."
-        reason == DownloadManager.ERROR_BLOCKED -> "Android indirmeyi engelledi. Ağ veya sistem indirme ayarlarını kontrol edin."
+        reason == 1010 -> "Android indirmeyi engelledi. Ağ veya sistem indirme ayarlarını kontrol edin."
         reason == DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "Sunucu indirme için desteklenmeyen bir HTTP yanıtı verdi."
         else -> "Android DownloadManager hata kodu: $reason."
     }
