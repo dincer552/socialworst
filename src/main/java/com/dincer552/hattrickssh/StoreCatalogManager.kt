@@ -61,6 +61,8 @@ object StoreCatalogManager {
         private set
     @Volatile var lastErrorHint: String? = null
         private set
+    @Volatile var lastReleaseHistoryError: String? = null
+        private set
     @Volatile var usedCache: Boolean = false
         private set
 
@@ -150,7 +152,10 @@ object StoreCatalogManager {
     }
 
     suspend fun loadReleaseHistory(repository: String): List<StoreReleaseHistory> =
-        withContext(Dispatchers.IO) { fetchReleaseHistory(repository) }
+        withContext(Dispatchers.IO) {
+            lastReleaseHistoryError = null
+            fetchReleaseHistory(repository)
+        }
 
     private fun releaseToJson(r: StoreRelease): JSONObject =
         JSONObject()
@@ -195,21 +200,71 @@ object StoreCatalogManager {
     }
 
     private fun fetchReleaseHistory(repository: String): List<StoreReleaseHistory> {
-        val response = getTextOrNull(
+        val apiResponse = getTextOrNull(
             "https://api.github.com/repos/$repository/releases?per_page=10",
             forGithubApi = true
-        ) ?: return emptyList()
-        return try {
-            val releases = JSONArray(response)
-            (0 until releases.length()).map { index ->
-                val item = releases.getJSONObject(index)
-                val rawDate = item.optString("published_at")
-                val date = rawDate.takeIf { it.length >= 10 && it[4] == '-' && it[7] == '-' }?.take(10).orEmpty()
-                StoreReleaseHistory(item.optString("tag_name").removePrefix("v"), date, item.optString("body").trim())
+        )
+        if (apiResponse != null) {
+            try {
+                val releases = JSONArray(apiResponse)
+                val parsed = (0 until releases.length()).map { index ->
+                    val item = releases.getJSONObject(index)
+                    val rawDate = item.optString("published_at")
+                    val date = rawDate.takeIf { it.length >= 10 && it[4] == '-' && it[7] == '-' }
+                        ?.take(10).orEmpty()
+                    StoreReleaseHistory(
+                        item.optString("tag_name").removePrefix("v"),
+                        date,
+                        item.optString("body").trim()
+                    )
+                }
+                if (parsed.isNotEmpty()) return parsed
+            } catch (_: Exception) {
+                // Fall through to the public Releases Atom feed.
             }
-        } catch (_: Exception) {
-            emptyList()
         }
+
+        // The public Atom feed is independent of the REST releases endpoint and does not
+        // consume the unauthenticated REST API rate limit.
+        val atom = getTextOrNull(
+            "https://github.com/$repository/releases.atom",
+            forGithubApi = false
+        )
+        if (!atom.isNullOrBlank()) {
+            val entries = Regex(
+                """(?is)<entry\\b[^>]*>(.*?)</entry>"""
+            ).findAll(atom).mapNotNull { match ->
+                val entry = match.groupValues[1]
+                fun field(name: String): String {
+                    val raw = Regex(
+                        """(?is)<$name\\b[^>]*>(.*?)</$name>"""
+                    ).find(entry)?.groupValues?.getOrNull(1).orEmpty()
+                    return raw.replace("<![CDATA[", "").replace("]]>", "")
+                        .replace("&lt;", "<").replace("&gt;", ">")
+                        .replace("&quot;", "\\\"").replace("&apos;", "'")
+                        .replace("&amp;", "&").trim()
+                }
+                val tag = field("title").removePrefix("v").trim()
+                if (tag.isBlank()) return@mapNotNull null
+                val rawDate = field("published").ifBlank { field("updated") }
+                val date = rawDate.takeIf { it.length >= 10 }?.take(10).orEmpty()
+                val notes = field("content").replace(Regex("""(?is)<[^>]+>"""), " ")
+                    .replace(Regex("""\\s+"""), " ").trim()
+                StoreReleaseHistory(tag, date, notes)
+            }.take(10).toList()
+            if (entries.isNotEmpty()) {
+                lastReleaseHistoryError = null
+                return entries
+            }
+        }
+
+        lastReleaseHistoryError = when (lastHttpCode) {
+            403, 429 -> "GitHub API sınırı doldu; release geçmişi şu anda alınamıyor."
+            404 -> "GitHub Release geçmişi 404 döndürdü. Depo yayını veya GitHub erişimi kontrol edilmeli."
+            0 -> "GitHub'a bağlanılamadı; release geçmişi çevrimdışı."
+            else -> "Release geçmişi alınamadı (HTTP $lastHttpCode)."
+        }
+        return emptyList()
     }
 
     private fun fetchLatestRelease(repository: String, assetName: String, catalogVersionCode: Int, catalogVersionName: String): StoreRelease? {
