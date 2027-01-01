@@ -70,6 +70,27 @@ private const val MANUAL_INSTALLING_APP_ID = "installing_app_id"
 private const val MANUAL_INSTALL_STARTED_AT = "install_started_at"
 private const val MANUAL_INSTALL_QUEUE_ACTIVE = "install_queue_active"
 
+/** Convert DownloadManager failure reasons into an actionable, app-specific message. */
+internal fun describeStoreDownloadFailure(appName: String, reason: Int): String {
+    val detail = when {
+        reason == 403 -> "Sunucu erişimi reddetti (HTTP 403). Release dosyasının herkese açık olduğunu kontrol edin."
+        reason == 404 -> "Release APK dosyası bulunamadı (HTTP 404). GitHub Release içindeki APK adı katalogla eşleşmiyor olabilir."
+        reason in 400..499 -> "Sunucu HTTP $reason yanıtı verdi. Release bağlantısını ve dosya erişimini kontrol edin."
+        reason in 500..599 -> "GitHub indirme sunucusu HTTP $reason hatası verdi. Bir süre sonra yeniden deneyin."
+        reason == DownloadManager.ERROR_INSUFFICIENT_SPACE -> "Cihazda indirme için yeterli boş alan yok."
+        reason == DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "İndirme bağlantısı çok fazla yönlendirme yaptı."
+        reason == DownloadManager.ERROR_HTTP_DATA_ERROR -> "İndirme sırasında ağ/veri aktarımı kesildi."
+        reason == DownloadManager.ERROR_CANNOT_RESUME -> "Yarım kalan indirme sürdürülemedi; yeniden deneyin."
+        reason == DownloadManager.ERROR_DEVICE_NOT_FOUND -> "İndirme hedef depolama alanı bulunamadı."
+        reason == DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "Hedef APK dosyası zaten mevcut; eski indirme kaydını temizleyip yeniden deneyin."
+        reason == DownloadManager.ERROR_FILE_ERROR -> "APK dosyası cihaza yazılamadı."
+        reason == DownloadManager.ERROR_BLOCKED -> "Android indirmeyi engelledi. Ağ veya sistem indirme ayarlarını kontrol edin."
+        reason == DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "Sunucu indirme için desteklenmeyen bir HTTP yanıtı verdi."
+        else -> "Android DownloadManager hata kodu: $reason."
+    }
+    return "$appName indirilemedi: $detail"
+}
+
 private fun readManualQueueIds(context: Context): List<String> {
     val prefs = context.getSharedPreferences(MANUAL_QUEUE_PREFS, Context.MODE_PRIVATE)
     return try {
@@ -856,7 +877,7 @@ private fun StoreScreen(
                     break
                 }
                 DownloadManager.STATUS_FAILED -> {
-                    installError = "Güncelleme indirilemedi. İnternet bağlantısını kontrol edin."
+                    installError = describeStoreDownloadFailure(activeApp.name, snapshot.third)
                     StoreUpdateTrace.event(context, "download", "error", "DownloadManager STATUS_FAILED",
                         code = snapshot.third, extra = mapOf("downloadId" to id,
                             "appId" to activeApp.id, "status" to snapshot.first,
