@@ -64,5 +64,16 @@
     "assetName": "TeamToPhone.apk",
     "versionCode": 10,
     "versionName": "2.1.0"
+  },
+  {
+    "id": "klasor",
+    "name": "Klasörüm",
+    "description": "Cihazdaki klasörleri, notları, fotoğrafları ve belgeleri düzenleme",
+    "icon": "📁",
+    "packageName": "com.aistudio.klasorum.vzrkqm",
+    "repository": "dincer552/klasor",
+    "assetName": "klasor.apk",
+    "versionCode": 0,
+    "versionName": ""
   }
 ]
