@@ -53,19 +53,29 @@ object GithubBuildStatusClient {
         }
 
         val base = "https://api.github.com/repos/$repository"
-        val runs = getJson("$base/actions/runs?branch=main&per_page=1")
+        // Fetch a small unfiltered page and select main locally. This avoids a false
+        // empty/404 result when GitHub's branch query filter behaves differently for a repo.
+        val runs = getJson("$base/actions/runs?per_page=20")
             .optJSONArray("workflow_runs")
             ?: throw IOException("GitHub Actions yanıtı okunamadı.")
 
         if (runs.length() == 0) return@withContext null
 
-        val run = runs.getJSONObject(0)
+        val run = (0 until runs.length())
+            .map { runs.getJSONObject(it) }
+            .firstOrNull { it.optString("head_branch") == "main" }
+            ?: return@withContext null
         val runId = run.optLong("id")
         val state = run.optString("status")
         val result = run.optString("conclusion").takeUnless { it.isBlank() || it == "null" }
 
         val jobs = if (result == "failure" || state == "in_progress") {
-            fetchJobs("$base/actions/runs/$runId/jobs?per_page=30")
+            try {
+                fetchJobs("$base/actions/runs/$runId/jobs?per_page=30")
+            } catch (_: IOException) {
+                // A jobs lookup must not hide an otherwise readable workflow run.
+                emptyList()
+            }
         } else {
             emptyList()
         }
@@ -121,7 +131,7 @@ object GithubBuildStatusClient {
             if (code !in 200..299) {
                 val description = when (code) {
                     403, 429 -> "GitHub API sınırı doldu (HTTP $code). Biraz sonra yeniden deneyin."
-                    404 -> "Depo bulunamadı veya GitHub Actions erişime kapalı (HTTP 404)."
+                    404 -> "GitHub Actions API HTTP 404 döndürdü. Depo görünürlüğünü ve Actions erişimini kontrol edin; kayıtları GitHub'da açabilirsiniz."
                     else -> "GitHub API yanıtı: HTTP $code."
                 }
                 throw IOException(description)
