@@ -1,0 +1,39 @@
+name: Validate My App Store catalog synchronizer
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app-catalog.json"
+      - "scripts/sync_app_catalog.py"
+      - ".github/workflows/sync-app-catalog.yml"
+      - ".github/workflows/validate-catalog-sync.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate Python syntax
+        run: python -m py_compile scripts/sync_app_catalog.py
+      - name: Validate catalog JSON and required fields
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          items = json.loads(Path("app-catalog.json").read_text(encoding="utf-8"))
+          assert isinstance(items, list) and items
+          ids = [item["id"] for item in items]
+          assert len(ids) == len(set(ids)), "duplicate catalog app id"
+          for item in items:
+              for key in ("id", "name", "packageName", "repository", "assetName", "versionCode", "versionName"):
+                  assert item.get(key) not in (None, ""), f"{item.get('id')}: missing {key}"
+              assert int(item["versionCode"]) > 0, f"{item['id']}: invalid versionCode"
+          print(f"Catalog valid: {len(items)} applications.")
+          PY
