@@ -86,6 +86,18 @@ def latest_matching_release(app: dict) -> tuple[dict | None, str | None]:
             continue
 
         body = release.get("body") or ""
+        package_marker = PACKAGE_RE.search(body)
+        if not package_marker:
+            return None, (
+                f"{repository}: release {tag} has no Package metadata; "
+                "leaving catalog unchanged."
+            )
+        if package_marker.group(1).strip() != app["packageName"]:
+            return None, (
+                f"{repository}: release {tag} package marker "
+                f"{package_marker.group(1)!r} does not match catalog package "
+                f"{app['packageName']!r}; refusing update."
+            )
         marker = VERSION_CODE_RE.search(body)
         if not marker:
             # Old releases without a Version-Code marker are safe only when they
@@ -105,18 +117,6 @@ def latest_matching_release(app: dict) -> tuple[dict | None, str | None]:
         version_code = int(marker.group(1))
         if version_code <= 0:
             return None, f"{repository}: release {tag} has invalid Version-Code."
-        package_marker = PACKAGE_RE.search(body)
-        if not package_marker:
-            return None, (
-                f"{repository}: release {tag} has Version-Code but no Package "
-                "metadata; leaving catalog unchanged."
-            )
-        if package_marker.group(1).strip() != app["packageName"]:
-            return None, (
-                f"{repository}: release {tag} package marker "
-                f"{package_marker.group(1)!r} does not match catalog package "
-                f"{app['packageName']!r}; refusing update."
-            )
         return {
             "versionCode": version_code,
             "versionName": version_name,
