@@ -184,6 +184,7 @@ jobs:
           generate_release_notes: false
           body: |
             Version-Code: ${{ env.APP_VERSION_CODE }}
+            Package: com.dincer552.hattrickssh
             This release is signed with the My App Store production signing service.
           files: |
             build/outputs/apk/release/my-app-store.apk
