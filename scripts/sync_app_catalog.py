@@ -98,7 +98,12 @@ def latest_matching_release(app: dict) -> tuple[dict | None, str | None]:
         if version_code <= 0:
             return None, f"{repository}: release {tag} has invalid Version-Code."
         package_marker = PACKAGE_RE.search(body)
-        if package_marker and package_marker.group(1).strip() != app["packageName"]:
+        if not package_marker:
+            return None, (
+                f"{repository}: release {tag} has Version-Code but no Package "
+                "metadata; leaving catalog unchanged."
+            )
+        if package_marker.group(1).strip() != app["packageName"]:
             return None, (
                 f"{repository}: release {tag} package marker "
                 f"{package_marker.group(1)!r} does not match catalog package "
