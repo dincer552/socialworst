@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / "app-catalog.json"
 API_ROOT = "https://api.github.com/repos"
 VERSION_CODE_RE = re.compile(r"(?im)^\s*Version-Code\s*:\s*(\d+)\s*$")
-PACKAGE_RE = re.compile(r"(?im)^\s*Package\s*:\s*([^\s]+)\s*$")
+PACKAGE_RE = re.compile(r"(?im)^\s*(?:[-*]\s*)?Package\s*:\s*([^\s]+)\s*$")
 
 
 def request_json(url: str):
@@ -56,6 +56,12 @@ def request_json(url: str):
 def latest_matching_release(app: dict) -> tuple[dict | None, str | None]:
     repository = app["repository"]
     asset_name = app["assetName"]
+    # Some older preview releases used a versioned APK filename. Keep an ordered
+    # allow-list so the catalog can use the real current asset until the next
+    # release publishes its preferred stable filename.
+    asset_names = [str(name) for name in app.get("assetNameAliases", []) if name]
+    if asset_name not in asset_names:
+        asset_names.insert(0, asset_name)
     url = f"{API_ROOT}/{repository}/releases?per_page=30"
     releases = request_json(url)
     if not isinstance(releases, list):
@@ -68,9 +74,11 @@ def latest_matching_release(app: dict) -> tuple[dict | None, str | None]:
 
     for release in candidates:
         assets = release.get("assets") or []
-        asset = next((item for item in assets if item.get("name") == asset_name and item.get("state") == "uploaded"), None)
+        asset = next((item for name in asset_names for item in assets
+                      if item.get("name") == name and item.get("state") == "uploaded"), None)
         if not asset:
             continue
+        actual_asset_name = asset.get("name") or asset_name
 
         tag = str(release.get("tag_name") or "").strip()
         version_name = tag[1:] if tag.lower().startswith("v") else tag
@@ -87,7 +95,7 @@ def latest_matching_release(app: dict) -> tuple[dict | None, str | None]:
                     "versionCode": int(app["versionCode"]),
                     "versionName": version_name,
                     "tag": tag,
-                    "asset": asset_name,
+                    "asset": actual_asset_name,
                 }, None
             return None, (
                 f"{repository}: newest release {tag} has {asset_name}, but no "
@@ -113,7 +121,7 @@ def latest_matching_release(app: dict) -> tuple[dict | None, str | None]:
             "versionCode": version_code,
             "versionName": version_name,
             "tag": tag,
-            "asset": asset_name,
+            "asset": actual_asset_name,
         }, None
 
     return None, f"{repository}: no published release contains the expected asset {asset_name!r}."
@@ -155,13 +163,17 @@ def main() -> int:
             )
             continue
 
-        if latest["versionCode"] > current_code or latest["versionName"] != current_name:
+        asset_changed = latest["asset"] != app.get("assetName")
+        version_changed = latest["versionCode"] > current_code or latest["versionName"] != current_name
+        if version_changed or asset_changed:
             changed.append(
                 f"{app['name']}: {current_name} ({current_code}) -> "
-                f"{latest['versionName']} ({latest['versionCode']}) [{latest['tag']}]"
+                f"{latest['versionName']} ({latest['versionCode']}) [{latest['tag']}]; "
+                f"asset={app.get('assetName')} -> {latest['asset']}"
             )
             app["versionCode"] = latest["versionCode"]
             app["versionName"] = latest["versionName"]
+            app["assetName"] = latest["asset"]
 
     if changed:
         CATALOG_PATH.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
