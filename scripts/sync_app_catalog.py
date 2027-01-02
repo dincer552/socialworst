@@ -21,8 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / "app-catalog.json"
 API_ROOT = "https://api.github.com/repos"
-VERSION_CODE_RE = re.compile(r"(?im)^\\s*Version-Code\\s*:\\s*(\\d+)\\s*$")
-PACKAGE_RE = re.compile(r"(?im)^\\s*Package\\s*:\\s*([^\\s]+)\\s*$")
+VERSION_CODE_RE = re.compile(r"(?im)^\s*Version-Code\s*:\s*(\d+)\s*$")
+PACKAGE_RE = re.compile(r"(?im)^\s*Package\s*:\s*([^\s]+)\s*$")
 
 
 def request_json(url: str):
