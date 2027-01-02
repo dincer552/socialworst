@@ -15,6 +15,7 @@ on:
       - "settings.gradle.kts"
       - "gradle.properties"
       - "proguard-rules.pro"
+      - ".github/workflows/build-apk.yml"
   pull_request:
     branches: [ "main" ]
     paths:
@@ -26,6 +27,7 @@ on:
       - "settings.gradle.kts"
       - "gradle.properties"
       - "proguard-rules.pro"
+      - ".github/workflows/build-apk.yml"
   # Manual dispatch intentionally forces a new signed Store APK.
   workflow_dispatch:
 
@@ -179,7 +181,7 @@ jobs:
           name: My App Store v${{ env.APP_VERSION_NAME }}
           target_commitish: main
           make_latest: true
-          generate_release_notes: true
+          generate_release_notes: false
           body: |
             Version-Code: ${{ env.APP_VERSION_CODE }}
             This release is signed with the My App Store production signing service.
