@@ -2,7 +2,7 @@ name: Sync all My App Store app versions
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
