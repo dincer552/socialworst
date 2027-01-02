@@ -127,7 +127,7 @@ fun StoreHeaderBar(
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -135,41 +135,41 @@ fun StoreHeaderBar(
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(13.dp))
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(Color(0xFF1A5A45), Color(0xFF0E2C23))
+                            colors = listOf(Color(0xFF174E3E), Color(0xFF0D2620))
                         )
                     )
-                    .border(1.dp, StoreColors.Emerald.copy(alpha = 0.4f), RoundedCornerShape(13.dp)),
+                    .border(1.dp, StoreColors.Emerald.copy(alpha = 0.42f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_store_mark),
                     contentDescription = "My App Store",
                     tint = StoreColors.Emerald,
-                    modifier = Modifier.size(23.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "My App Store",
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     color = StoreColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 val subtitle = when {
-                    loading && appCount == 0 -> "Katalog senkronize ediliyor…"
-                    updateCount > 0 -> "$appCount uygulama • $updateCount güncelleme mevcut"
-                    appCount > 0 -> "$appCount uygulama • Kişisel mağaza"
+                    loading && appCount == 0 -> "Katalog yükleniyor…"
+                    updateCount > 0 -> "$appCount uygulama • $updateCount güncelleme"
+                    appCount > 0 -> "$appCount uygulama • Tümü güncel"
                     else -> "Kişisel uygulama merkezi"
                 }
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (updateCount > 0) StoreColors.Emerald else StoreColors.TextSecondary,
+                    color = if (updateCount > 0) StoreColors.Sky else StoreColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -200,7 +200,7 @@ fun StoreHeaderBar(
             )
             StoreQuickActionPill(
                 iconRes = R.drawable.ic_cloud_upload,
-                label = "VM Gönder",
+                label = "VM",
                 testTag = "send_vm_logs_button",
                 modifier = Modifier.weight(1f),
                 onClick = onSendVmLogs
@@ -234,11 +234,11 @@ private fun StoreHeaderIconButton(
             .testTag(testTag),
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(13.dp),
         color = if (highlighted) StoreColors.EmeraldSoft else StoreColors.Surface,
         border = BorderStroke(
             1.dp,
-            if (highlighted) StoreColors.Emerald.copy(alpha = 0.38f) else StoreColors.Border
+            if (highlighted) StoreColors.Emerald.copy(alpha = 0.4f) else StoreColors.Border
         )
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -247,7 +247,7 @@ private fun StoreHeaderIconButton(
                 contentDescription = contentDescription,
                 tint = if (enabled) tint else tint.copy(alpha = 0.45f),
                 modifier = Modifier
-                    .size(21.dp)
+                    .size(20.dp)
                     .graphicsLayer { rotationZ = rotationDegrees }
             )
         }
@@ -267,12 +267,12 @@ private fun StoreQuickActionPill(
             .height(48.dp)
             .testTag(testTag),
         onClick = onClick,
-        shape = RoundedCornerShape(13.dp),
+        shape = RoundedCornerShape(12.dp),
         color = StoreColors.Surface,
         border = BorderStroke(1.dp, StoreColors.Border)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -606,39 +606,82 @@ fun StorePolishedAppCard(
     isFirstReady: Boolean,
     downloadPercent: Int,
     onOpenDetails: () -> Unit,
-    onInstall: () -> Unit
+    onInstall: () -> Unit,
+    installStatus: StoreAppInstallStatus? = null,
+    errorMessage: String? = null
 ) {
     val release = app.release
-
-    val (statusLabel, badgeFg, badgeBg) = when {
-        isInstalling -> Triple("Kurulum onayı", StoreColors.Amber, StoreColors.AmberSoft)
-        isValidating -> Triple("Doğrulanıyor…", StoreColors.Sky, StoreColors.SkySoft)
-        isUpdating -> Triple("İndiriliyor • %$downloadPercent", StoreColors.Sky, StoreColors.SkySoft)
-        isQueued -> Triple("Sırada • #$queuePosition", StoreColors.Amber, StoreColors.AmberSoft)
-        isReady -> Triple("Kuruluma hazır", StoreColors.Emerald, StoreColors.EmeraldSoft)
+    val effectiveStatus = installStatus ?: when {
+        isInstalling -> StoreAppInstallStatus.AWAITING_CONFIRMATION
+        isValidating -> StoreAppInstallStatus.VALIDATING
+        isUpdating -> StoreAppInstallStatus.DOWNLOADING
+        isQueued -> StoreAppInstallStatus.QUEUED
+        isReady -> StoreAppInstallStatus.READY_TO_INSTALL
         else -> when (packageState) {
-            StorePackageState.NOT_INSTALLED ->
-                if (release == null) Triple("Release bekleniyor", StoreColors.TextSecondary, StoreColors.SurfaceMuted)
-                else Triple("Kurulu değil", StoreColors.TextSecondary, StoreColors.SurfaceMuted)
-            StorePackageState.INSTALLED -> Triple("Kurulu", StoreColors.TextSecondary, StoreColors.SurfaceMuted)
-            StorePackageState.UPDATE_AVAILABLE -> Triple("Güncelleme var", StoreColors.Amber, StoreColors.AmberSoft)
-            StorePackageState.UP_TO_DATE -> Triple("Güncel", StoreColors.Emerald, StoreColors.EmeraldSoft)
+            StorePackageState.NOT_INSTALLED -> StoreAppInstallStatus.NOT_INSTALLED
+            StorePackageState.INSTALLED -> StoreAppInstallStatus.INSTALLED
+            StorePackageState.UPDATE_AVAILABLE -> StoreAppInstallStatus.UPDATE_AVAILABLE
+            StorePackageState.UP_TO_DATE -> StoreAppInstallStatus.UP_TO_DATE
         }
     }
 
-    val isHighlighted = isReady || isUpdating || isValidating || isInstalling ||
+    val (statusLabel, badgeFg, badgeBg) = when (effectiveStatus) {
+        StoreAppInstallStatus.UP_TO_DATE ->
+            Triple(effectiveStatus.label, StoreColors.Emerald, StoreColors.EmeraldSoft)
+        StoreAppInstallStatus.INSTALLED ->
+            Triple(effectiveStatus.label, StoreColors.Emerald, StoreColors.EmeraldSoft)
+        StoreAppInstallStatus.QUEUED ->
+            Triple(
+                if (queuePosition > 0) "${effectiveStatus.label} • #$queuePosition" else effectiveStatus.label,
+                StoreColors.Amber,
+                StoreColors.AmberSoft
+            )
+        StoreAppInstallStatus.DOWNLOADING ->
+            Triple("${effectiveStatus.label} • %$downloadPercent", StoreColors.Sky, StoreColors.SkySoft)
+        StoreAppInstallStatus.VALIDATING ->
+            Triple("${effectiveStatus.label}…", StoreColors.Sky, StoreColors.SkySoft)
+        StoreAppInstallStatus.READY_TO_INSTALL ->
+            Triple(effectiveStatus.label, StoreColors.Emerald, StoreColors.EmeraldSoft)
+        StoreAppInstallStatus.AWAITING_CONFIRMATION ->
+            Triple(effectiveStatus.label, StoreColors.Orange, StoreColors.OrangeSoft)
+        StoreAppInstallStatus.INSTALLING ->
+            Triple("${effectiveStatus.label}…", StoreColors.Orange, StoreColors.OrangeSoft)
+        StoreAppInstallStatus.USER_CANCELLED ->
+            Triple(effectiveStatus.label, StoreColors.Amber, StoreColors.AmberSoft)
+        StoreAppInstallStatus.DOWNLOAD_FAILED,
+        StoreAppInstallStatus.INSTALL_FAILED ->
+            Triple(effectiveStatus.label, StoreColors.Error, StoreColors.ErrorSoft)
+        StoreAppInstallStatus.UPDATE_AVAILABLE ->
+            Triple(effectiveStatus.label, StoreColors.Sky, StoreColors.SkySoft)
+        StoreAppInstallStatus.NOT_INSTALLED ->
+            if (release == null) Triple("Release bekleniyor", StoreColors.TextSecondary, StoreColors.SurfaceMuted)
+            else Triple(effectiveStatus.label, StoreColors.TextSecondary, StoreColors.SurfaceMuted)
+    }
+
+    val isErrorState = effectiveStatus == StoreAppInstallStatus.DOWNLOAD_FAILED ||
+        effectiveStatus == StoreAppInstallStatus.INSTALL_FAILED
+    val isCancelledState = effectiveStatus == StoreAppInstallStatus.USER_CANCELLED
+    val isInstallingPhase = effectiveStatus == StoreAppInstallStatus.INSTALLING ||
+        effectiveStatus == StoreAppInstallStatus.AWAITING_CONFIRMATION
+    val isDownloadingOrValidating = effectiveStatus == StoreAppInstallStatus.DOWNLOADING ||
+        effectiveStatus == StoreAppInstallStatus.VALIDATING
+    val isHighlighted = isReady || isDownloadingOrValidating || isInstallingPhase ||
+        isErrorState || isCancelledState ||
         packageState == StorePackageState.UPDATE_AVAILABLE
 
     val borderColor = when {
+        isErrorState -> StoreColors.Error.copy(alpha = 0.55f)
+        isInstallingPhase -> StoreColors.Orange.copy(alpha = 0.55f)
         isReady -> StoreColors.Emerald.copy(alpha = 0.55f)
-        isUpdating || isValidating -> StoreColors.Sky.copy(alpha = 0.5f)
-        isInstalling || packageState == StorePackageState.UPDATE_AVAILABLE -> StoreColors.Amber.copy(alpha = 0.4f)
+        isDownloadingOrValidating || packageState == StorePackageState.UPDATE_AVAILABLE ->
+            StoreColors.Sky.copy(alpha = 0.48f)
+        isCancelledState -> StoreColors.Amber.copy(alpha = 0.48f)
         else -> StoreColors.Border
     }
 
     val animatedDownloadProgress by animateFloatAsState(
         targetValue = (downloadPercent.coerceIn(0, 100) / 100f),
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        animationSpec = tween(durationMillis = 180),
         label = "card-download-progress"
     )
 
@@ -646,33 +689,34 @@ fun StorePolishedAppCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("app_card_${app.id}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = StoreColors.Surface,
-        border = BorderStroke(if (isHighlighted) 1.2.dp else 1.dp, borderColor),
-        tonalElevation = if (isHighlighted) 2.dp else 0.dp
+        border = BorderStroke(if (isHighlighted) 1.1.dp else 1.dp, borderColor)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenDetails)
-                    .padding(vertical = 2.dp)
             ) {
                 StoreAppBadgeIcon(
                     packageName = app.packageName,
                     fallbackEmoji = app.icon,
+                    containerSize = 46.dp,
+                    innerSize = 28.dp,
+                    fontSize = 21.sp,
                     context = context
                 )
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(start = 12.dp, end = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                        .padding(start = 11.dp, end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = app.name,
@@ -691,7 +735,7 @@ fun StorePolishedAppCard(
                 }
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(28.dp)
                         .clip(CircleShape)
                         .background(StoreColors.SurfaceElevated),
                     contentAlignment = Alignment.Center
@@ -700,18 +744,18 @@ fun StorePolishedAppCard(
                         painter = painterResource(R.drawable.ic_chevron_right),
                         contentDescription = "${app.name} detaylarını aç",
                         tint = StoreColors.TextTertiary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(7.dp),
                     color = StoreColors.SurfaceElevated,
                     border = BorderStroke(1.dp, StoreColors.Border)
                 ) {
@@ -719,15 +763,24 @@ fun StorePolishedAppCard(
                         text = release?.versionName?.let { if (it.startsWith("v")) it else "v$it" } ?: "Sürüm yok",
                         style = MaterialTheme.typography.labelSmall,
                         color = StoreColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        maxLines = 1
                     )
                 }
+                Text(
+                    text = app.packageName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StoreColors.TextTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = badgeBg
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -741,57 +794,121 @@ fun StorePolishedAppCard(
                             text = statusLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = badgeFg,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
+            when {
+                effectiveStatus == StoreAppInstallStatus.DOWNLOADING ->
+                    LinearProgressIndicator(
+                        progress = { animatedDownloadProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape),
+                        color = StoreColors.Sky,
+                        trackColor = StoreColors.SurfaceMuted
+                    )
+                effectiveStatus == StoreAppInstallStatus.VALIDATING ->
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape),
+                        color = StoreColors.Sky,
+                        trackColor = StoreColors.SurfaceMuted
+                    )
+                isInstallingPhase ->
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape),
+                        color = StoreColors.Orange,
+                        trackColor = StoreColors.SurfaceMuted
+                    )
+            }
+
+            if (!errorMessage.isNullOrBlank() && (isErrorState || isCancelledState)) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isErrorState) StoreColors.Error else StoreColors.Amber,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             if (release != null) {
-                val canStartUpdate = packageState == StorePackageState.NOT_INSTALLED ||
+                val canRetryOrStart = isErrorState || isCancelledState ||
+                    packageState == StorePackageState.NOT_INSTALLED ||
                     packageState == StorePackageState.UPDATE_AVAILABLE
-                val buttonEnabled = !busy && !isUpdating && !isValidating && !isQueued && !isInstalling &&
-                    if (isReady) isFirstReady else canStartUpdate
-                val isPrimaryAction = (isReady && isFirstReady) || (!isReady && canStartUpdate)
-                val buttonLabel = when {
-                    isInstalling -> "KURULUM BEKLENİYOR…"
-                    isValidating -> "PAKET KONTROL EDİLİYOR…"
-                    isUpdating -> "İNDİRİLİYOR • %$downloadPercent"
-                    isQueued -> "SIRADA • $queuePosition"
-                    isReady -> "KUR • ${release.versionName}"
-                    packageState == StorePackageState.NOT_INSTALLED -> "YÜKLE"
-                    packageState == StorePackageState.INSTALLED -> "KURULU"
-                    packageState == StorePackageState.UPDATE_AVAILABLE -> "GÜNCELLE • ${release.versionName}"
-                    else -> "ZATEN GÜNCEL"
+                val inFlight = effectiveStatus == StoreAppInstallStatus.DOWNLOADING ||
+                    effectiveStatus == StoreAppInstallStatus.VALIDATING ||
+                    effectiveStatus == StoreAppInstallStatus.QUEUED ||
+                    effectiveStatus == StoreAppInstallStatus.AWAITING_CONFIRMATION ||
+                    effectiveStatus == StoreAppInstallStatus.INSTALLING
+                val buttonEnabled = !busy && !inFlight &&
+                    if (isReady && !isCancelledState && !isErrorState) isFirstReady else canRetryOrStart
+                val isPrimaryAction = ((isReady && isFirstReady) || canRetryOrStart) && buttonEnabled
+                val buttonLabel = when (effectiveStatus) {
+                    StoreAppInstallStatus.AWAITING_CONFIRMATION -> "ONAY BEKLENİYOR…"
+                    StoreAppInstallStatus.INSTALLING -> "KURULUYOR…"
+                    StoreAppInstallStatus.VALIDATING -> "DOĞRULANIYOR…"
+                    StoreAppInstallStatus.DOWNLOADING -> "İNDİRİLİYOR • %$downloadPercent"
+                    StoreAppInstallStatus.QUEUED -> "SIRADA • #$queuePosition"
+                    StoreAppInstallStatus.READY_TO_INSTALL -> "KUR • ${release.versionName}"
+                    StoreAppInstallStatus.USER_CANCELLED ->
+                        if (isReady) "TEKRAR KUR • ${release.versionName}" else "TEKRAR DENE"
+                    StoreAppInstallStatus.INSTALL_FAILED ->
+                        if (isReady) "TEKRAR KUR • ${release.versionName}" else "TEKRAR DENE"
+                    StoreAppInstallStatus.DOWNLOAD_FAILED -> "TEKRAR İNDİR"
+                    StoreAppInstallStatus.NOT_INSTALLED -> "YÜKLE"
+                    StoreAppInstallStatus.INSTALLED -> "KURULU"
+                    StoreAppInstallStatus.UPDATE_AVAILABLE -> "GÜNCELLE • ${release.versionName}"
+                    StoreAppInstallStatus.UP_TO_DATE -> "GÜNCEL"
                 }
+
+                val isBlueAction = isPrimaryAction &&
+                    packageState == StorePackageState.UPDATE_AVAILABLE && !isReady && !isErrorState && !isCancelledState
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .clip(RoundedCornerShape(13.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(
                             when {
-                                isPrimaryAction && buttonEnabled -> StoreColors.Emerald
-                                isUpdating -> StoreColors.SurfaceMuted
-                                isValidating -> StoreColors.SkySoft
+                                isBlueAction -> StoreColors.Sky
+                                isPrimaryAction && isErrorState -> StoreColors.Error
+                                isPrimaryAction -> StoreColors.Emerald
+                                effectiveStatus == StoreAppInstallStatus.DOWNLOADING -> StoreColors.SkySoft
+                                effectiveStatus == StoreAppInstallStatus.VALIDATING -> StoreColors.SkySoft
+                                isInstallingPhase -> StoreColors.OrangeSoft
                                 else -> StoreColors.SurfaceElevated
                             }
                         )
                         .border(
                             width = 1.dp,
                             color = when {
-                                isPrimaryAction && buttonEnabled -> StoreColors.Emerald
-                                isUpdating || isValidating -> StoreColors.Sky.copy(alpha = 0.45f)
+                                isBlueAction -> StoreColors.Sky
+                                isPrimaryAction && isErrorState -> StoreColors.Error
+                                isPrimaryAction -> StoreColors.Emerald
+                                effectiveStatus == StoreAppInstallStatus.DOWNLOADING ||
+                                    effectiveStatus == StoreAppInstallStatus.VALIDATING -> StoreColors.Sky.copy(alpha = 0.45f)
+                                isInstallingPhase -> StoreColors.Orange.copy(alpha = 0.48f)
                                 else -> StoreColors.BorderStrong
                             },
-                            shape = RoundedCornerShape(13.dp)
+                            shape = RoundedCornerShape(12.dp)
                         )
                         .clickable(enabled = buttonEnabled, onClick = onInstall)
                         .testTag("install_button_${app.id}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isUpdating) {
+                    if (effectiveStatus == StoreAppInstallStatus.DOWNLOADING) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
@@ -799,7 +916,7 @@ fun StorePolishedAppCard(
                                 .fillMaxWidth(animatedDownloadProgress)
                                 .background(
                                     Brush.horizontalGradient(
-                                        listOf(StoreColors.EmeraldPressed, StoreColors.Emerald)
+                                        listOf(StoreColors.Sky.copy(alpha = 0.35f), StoreColors.Sky.copy(alpha = 0.55f))
                                     )
                                 )
                         )
@@ -810,18 +927,23 @@ fun StorePolishedAppCard(
                         modifier = Modifier.padding(PaddingValues(horizontal = 12.dp))
                     ) {
                         when {
-                            packageState == StorePackageState.UP_TO_DATE && !isUpdating && !isValidating && !isQueued && !isReady && !isInstalling ->
+                            (effectiveStatus == StoreAppInstallStatus.UP_TO_DATE ||
+                                effectiveStatus == StoreAppInstallStatus.INSTALLED) && !inFlight ->
                                 Icon(
                                     painter = painterResource(R.drawable.ic_check_circle),
                                     contentDescription = null,
                                     tint = StoreColors.Emerald,
                                     modifier = Modifier.size(16.dp)
                                 )
-                            isPrimaryAction && buttonEnabled ->
+                            isPrimaryAction ->
                                 Icon(
                                     painter = painterResource(R.drawable.ic_download),
                                     contentDescription = null,
-                                    tint = StoreColors.OnEmerald,
+                                    tint = when {
+                                        isBlueAction -> StoreColors.OnSky
+                                        isErrorState -> Color.White
+                                        else -> StoreColors.OnEmerald
+                                    },
                                     modifier = Modifier.size(16.dp)
                                 )
                         }
@@ -829,10 +951,14 @@ fun StorePolishedAppCard(
                             text = buttonLabel,
                             style = MaterialTheme.typography.labelLarge,
                             color = when {
-                                isPrimaryAction && buttonEnabled -> StoreColors.OnEmerald
-                                isUpdating && downloadPercent > 52 -> StoreColors.OnEmerald
-                                isValidating -> StoreColors.Sky
-                                packageState == StorePackageState.UP_TO_DATE -> StoreColors.Emerald
+                                isBlueAction -> StoreColors.OnSky
+                                isPrimaryAction && isErrorState -> Color.White
+                                isPrimaryAction -> StoreColors.OnEmerald
+                                isInstallingPhase -> StoreColors.Orange
+                                effectiveStatus == StoreAppInstallStatus.DOWNLOADING ||
+                                    effectiveStatus == StoreAppInstallStatus.VALIDATING -> StoreColors.Sky
+                                effectiveStatus == StoreAppInstallStatus.UP_TO_DATE ||
+                                    effectiveStatus == StoreAppInstallStatus.INSTALLED -> StoreColors.Emerald
                                 else -> StoreColors.TextPrimary
                             },
                             maxLines = 1,
@@ -841,14 +967,6 @@ fun StorePolishedAppCard(
                     }
                 }
             }
-
-            Text(
-                text = app.packageName,
-                style = MaterialTheme.typography.labelSmall,
-                color = StoreColors.TextTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

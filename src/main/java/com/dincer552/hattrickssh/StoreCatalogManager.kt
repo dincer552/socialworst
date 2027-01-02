@@ -17,7 +17,9 @@ data class StoreAppListing(
     val packageName: String,
     val repository: String,
     val release: StoreRelease?,
-    val updateHistory: List<StoreReleaseHistory> = emptyList()
+    val updateHistory: List<StoreReleaseHistory> = emptyList(),
+    val assetName: String = "",
+    val assetNameAliases: List<String> = emptyList()
 ) {
     val downloadUrl: String get() = release?.downloadUrl.orEmpty()
     val versionCode: Int get() = release?.versionCode ?: 0
@@ -28,7 +30,9 @@ data class StoreRelease(
     val versionCode: Int,
     val versionName: String,
     val downloadUrl: String,
-    val sha256: String?
+    val sha256: String?,
+    val assetName: String = "",
+    val resolvedFromApi: Boolean = false
 )
 
 data class StoreReleaseHistory(val versionName: String, val publishedAt: String, val notes: String)
@@ -54,6 +58,32 @@ object StoreCatalogManager {
             .find(releaseBody)?.groupValues?.getOrNull(1)?.toIntOrNull()
         return marker?.takeIf { it > 0 }
     }
+
+    /**
+     * Resolves the best matching APK asset name from a GitHub Release assets list.
+     * Supports primary assetName, explicit aliases, case-insensitive match, and
+     * single-APK fallback when a release contains only one APK file.
+     */
+    internal fun selectMatchingAssetName(
+        availableAssetNames: List<String>,
+        primaryAssetName: String,
+        aliases: List<String> = emptyList()
+    ): String? {
+        if (availableAssetNames.isEmpty()) return null
+        val candidates = (listOf(primaryAssetName) + aliases).map { it.trim() }.filter { it.isNotBlank() }
+        // 1. Exact match in priority order
+        for (candidate in candidates) {
+            availableAssetNames.firstOrNull { it == candidate }?.let { return it }
+        }
+        // 2. Case-insensitive match in priority order
+        for (candidate in candidates) {
+            availableAssetNames.firstOrNull { it.equals(candidate, ignoreCase = true) }?.let { return it }
+        }
+        // 3. Single APK fallback if the release publishes exactly one APK
+        val apks = availableAssetNames.filter { it.endsWith(".apk", ignoreCase = true) }
+        return if (apks.size == 1) apks.first() else null
+    }
+
     private const val PREFS = "store_catalog_cache"
     private const val KEY_RELEASES = "releases_json"
 
@@ -89,7 +119,16 @@ object StoreCatalogManager {
             val id = item.getString("id")
             val repository = item.getString("repository")
             val assetName = item.getString("assetName")
-            var release = fetchLatestRelease(repository, assetName, item.optInt("versionCode", 0), item.optString("versionName"))
+            val aliases = item.optJSONArray("assetNameAliases")?.let { arr ->
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+            }.orEmpty()
+            var release = fetchLatestRelease(
+                repository = repository,
+                assetName = assetName,
+                aliases = aliases,
+                catalogVersionCode = item.optInt("versionCode", 0),
+                catalogVersionName = item.optString("versionName")
+            )
             if (release != null) {
                 anyLive = true
                 liveReleases.put(id, releaseToJson(release))
@@ -113,7 +152,9 @@ object StoreCatalogManager {
                     packageName = item.getString("packageName"),
                     repository = repository,
                     release = release,
-                    updateHistory = emptyList()
+                    updateHistory = emptyList(),
+                    assetName = assetName,
+                    assetNameAliases = aliases
                 )
             )
         }
@@ -123,10 +164,6 @@ object StoreCatalogManager {
         }
         usedCache = anyFallback && !anyLive
         if (anyLive) {
-            // GitHub /releases/latest returns 404 when a repository has only
-            // prereleases. fetchLatestRelease() already checks the releases list
-            // after that response; successful results must clear the probe warning
-            // instead of showing a false GitHub HTTP 404 banner for the whole Store.
             lastErrorHint = null
         }
         if (usedCache) {
@@ -141,6 +178,154 @@ object StoreCatalogManager {
         listings
     }
 
+    /**
+     * Re-queries GitHub Releases API for a single app (e.g., when DownloadManager hits 404)
+     * and validates the candidate URL before returning it.
+     */
+    suspend fun refreshReleaseForApp(context: Context, app: StoreAppListing): StoreRelease? =
+        withContext(Dispatchers.IO) {
+            val primaryAsset = app.assetName.ifBlank {
+                app.downloadUrl.substringAfterLast('/').substringBefore('?')
+            }
+            val live = fetchLatestRelease(
+                repository = app.repository,
+                assetName = primaryAsset,
+                aliases = app.assetNameAliases,
+                catalogVersionCode = app.release?.versionCode ?: 0,
+                catalogVersionName = app.release?.versionName.orEmpty()
+            )
+            if (live != null) {
+                val cached = loadCachedReleases(context)
+                cached.put(app.id, releaseToJson(live))
+                saveCachedReleases(context, cached)
+            }
+            live
+        }
+
+    /**
+     * Performs a lightweight HTTPS preflight check following redirects manually so
+     * DownloadManager never blindly retries a dead 404 asset URL.
+     */
+    suspend fun preflightDownloadUrl(
+        url: String,
+        maxRedirects: Int = 5
+    ): StoreUrlPreflightResult = withContext(Dispatchers.IO) {
+        if (!url.startsWith("https://")) {
+            return@withContext StoreUrlPreflightResult(
+                ok = false,
+                finalUrl = null,
+                httpCode = 0,
+                redirectCount = 0,
+                errorMessage = "Yalnızca HTTPS indirme bağlantılarına izin veriliyor."
+            )
+        }
+        var currentUrl = url
+        val chain = mutableListOf<String>()
+        var redirects = 0
+        while (redirects <= maxRedirects) {
+            val headResult = probeUrlOnce(currentUrl, method = "HEAD")
+            // Some CDN edges reject HEAD with 403/405; fall back to a 1-byte GET range request.
+            val result = if (headResult.httpCode == 405 || headResult.httpCode == 403 || headResult.httpCode == 501) {
+                probeUrlOnce(currentUrl, method = "GET")
+            } else {
+                headResult
+            }
+            if (result.httpCode in 200..299) {
+                return@withContext result.copy(
+                    ok = true,
+                    finalUrl = currentUrl,
+                    redirectCount = redirects,
+                    redirectChain = chain.toList()
+                )
+            }
+            if (result.httpCode in listOf(301, 302, 303, 307, 308)) {
+                val location = result.finalUrl
+                if (location.isNullOrBlank() || !location.startsWith("https://")) {
+                    return@withContext StoreUrlPreflightResult(
+                        ok = false,
+                        finalUrl = location,
+                        httpCode = result.httpCode,
+                        redirectCount = redirects,
+                        redirectChain = chain.toList(),
+                        errorMessage = "Güvensiz veya geçersiz yönlendirme (HTTP ${result.httpCode})."
+                    )
+                }
+                chain.add("${result.httpCode}->${location.substringAfter("://").substringBefore('/')}")
+                currentUrl = location
+                redirects++
+                continue
+            }
+            return@withContext result.copy(
+                ok = false,
+                finalUrl = currentUrl,
+                redirectCount = redirects,
+                redirectChain = chain.toList()
+            )
+        }
+        StoreUrlPreflightResult(
+            ok = false,
+            finalUrl = currentUrl,
+            httpCode = 310,
+            redirectCount = redirects,
+            redirectChain = chain.toList(),
+            errorMessage = "Çok fazla HTTP yönlendirmesi ($redirects)."
+        )
+    }
+
+    private fun probeUrlOnce(address: String, method: String): StoreUrlPreflightResult {
+        val connection = try {
+            (URL(address).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                instanceFollowRedirects = false
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                setRequestProperty("User-Agent", "My-App-Store-Android/1.0")
+                if (method == "GET") {
+                    setRequestProperty("Range", "bytes=0-0")
+                }
+            }
+        } catch (error: Exception) {
+            return StoreUrlPreflightResult(
+                ok = false,
+                finalUrl = null,
+                httpCode = 0,
+                redirectCount = 0,
+                errorMessage = "URL bağlantı hatası: ${error.message ?: error.javaClass.simpleName}"
+            )
+        }
+        return try {
+            val code = connection.responseCode
+            lastHttpCode = code
+            val location = connection.getHeaderField("Location")?.let { raw ->
+                try { URL(URL(address), raw).toString() } catch (_: Exception) { raw }
+            }
+            val length = connection.contentLengthLong
+            StoreUrlPreflightResult(
+                ok = code in 200..299,
+                finalUrl = location ?: address,
+                httpCode = code,
+                redirectCount = 0,
+                contentLength = length,
+                errorMessage = if (code in 200..299 || code in listOf(301, 302, 303, 307, 308)) {
+                    null
+                } else {
+                    "HTTP $code yanıtı alındı"
+                }
+            )
+        } catch (error: Exception) {
+            lastHttpCode = 0
+            StoreUrlPreflightResult(
+                ok = false,
+                finalUrl = null,
+                httpCode = 0,
+                redirectCount = 0,
+                errorMessage = "Ağ hatası: ${error.message ?: error.javaClass.simpleName}"
+            )
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** app-catalog.json içindeki versionCode/versionName ile GitHub indirme URL'si üretir. */
     private fun releaseFromCatalogHints(item: JSONObject, repository: String, assetName: String): StoreRelease? {
         val versionCode = item.optInt("versionCode", 0)
@@ -148,7 +333,14 @@ object StoreCatalogManager {
         if (versionCode <= 0 || versionName.isBlank()) return null
         val tag = if (versionName.startsWith("v")) versionName else "v$versionName"
         val url = "https://github.com/$repository/releases/download/$tag/$assetName"
-        return StoreRelease(versionCode, versionName.removePrefix("v"), url, null)
+        return StoreRelease(
+            versionCode = versionCode,
+            versionName = versionName.removePrefix("v"),
+            downloadUrl = url,
+            sha256 = null,
+            assetName = assetName,
+            resolvedFromApi = false
+        )
     }
 
     suspend fun loadReleaseHistory(repository: String): List<StoreReleaseHistory> =
@@ -163,6 +355,8 @@ object StoreCatalogManager {
             .put("versionName", r.versionName)
             .put("downloadUrl", r.downloadUrl)
             .put("sha256", r.sha256 ?: JSONObject.NULL)
+            .put("assetName", r.assetName)
+            .put("resolvedFromApi", r.resolvedFromApi)
 
     private fun jsonToRelease(o: JSONObject): StoreRelease? {
         return try {
@@ -174,7 +368,9 @@ object StoreCatalogManager {
                     versionCode = o.getInt("versionCode"),
                     versionName = o.optString("versionName"),
                     downloadUrl = url,
-                    sha256 = o.optString("sha256").takeIf { it.length == 64 }
+                    sha256 = o.optString("sha256").takeIf { it.length == 64 },
+                    assetName = o.optString("assetName"),
+                    resolvedFromApi = o.optBoolean("resolvedFromApi", false)
                 )
             }
         } catch (_: Exception) {
@@ -267,15 +463,21 @@ object StoreCatalogManager {
         return emptyList()
     }
 
-    private fun fetchLatestRelease(repository: String, assetName: String, catalogVersionCode: Int, catalogVersionName: String): StoreRelease? {
+    private fun fetchLatestRelease(
+        repository: String,
+        assetName: String,
+        aliases: List<String>,
+        catalogVersionCode: Int,
+        catalogVersionName: String
+    ): StoreRelease? {
         val latest = getTextOrNull(
             "https://api.github.com/repos/$repository/releases/latest",
             forGithubApi = true
         )
-        parseReleaseAsset(latest, assetName, catalogVersionCode, catalogVersionName)?.let { return it }
+        parseReleaseAsset(latest, assetName, aliases, catalogVersionCode, catalogVersionName)?.let { return it }
 
         val response = getTextOrNull(
-            "https://api.github.com/repos/$repository/releases?per_page=5",
+            "https://api.github.com/repos/$repository/releases?per_page=15",
             forGithubApi = true
         ) ?: return null
         return try {
@@ -283,34 +485,62 @@ object StoreCatalogManager {
             (0 until releases.length()).asSequence()
                 .map { releases.getJSONObject(it) }
                 .filterNot { it.optBoolean("draft", false) }
-                .mapNotNull { parseReleaseAsset(it, assetName, catalogVersionCode, catalogVersionName) }
+                .mapNotNull { parseReleaseAsset(it, assetName, aliases, catalogVersionCode, catalogVersionName) }
                 .firstOrNull()
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun parseReleaseAsset(response: String?, assetName: String, catalogVersionCode: Int, catalogVersionName: String): StoreRelease? {
+    private fun parseReleaseAsset(
+        response: String?,
+        assetName: String,
+        aliases: List<String>,
+        catalogVersionCode: Int,
+        catalogVersionName: String
+    ): StoreRelease? {
         if (response.isNullOrBlank()) return null
         return try {
-            parseReleaseAsset(JSONObject(response), assetName, catalogVersionCode, catalogVersionName)
+            parseReleaseAsset(JSONObject(response), assetName, aliases, catalogVersionCode, catalogVersionName)
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun parseReleaseAsset(release: JSONObject, assetName: String, catalogVersionCode: Int, catalogVersionName: String): StoreRelease? {
+    private fun parseReleaseAsset(
+        release: JSONObject,
+        assetName: String,
+        aliases: List<String>,
+        catalogVersionCode: Int,
+        catalogVersionName: String
+    ): StoreRelease? {
         return try {
             val tag = release.optString("tag_name")
-            val versionCode = resolveReleaseVersionCode(tag, catalogVersionName, catalogVersionCode, release.optString("body")) ?: return null
+            val versionCode = resolveReleaseVersionCode(
+                tag,
+                catalogVersionName,
+                catalogVersionCode,
+                release.optString("body")
+            ) ?: return null
             val assets = release.optJSONArray("assets") ?: return null
-            val asset = (0 until assets.length()).asSequence()
-                .map { assets.getJSONObject(it) }
-                .firstOrNull { it.optString("name") == assetName } ?: return null
+            val assetList = (0 until assets.length()).map { assets.getJSONObject(it) }
+            val matchedName = selectMatchingAssetName(
+                availableAssetNames = assetList.map { it.optString("name") },
+                primaryAssetName = assetName,
+                aliases = aliases
+            ) ?: return null
+            val asset = assetList.firstOrNull { it.optString("name") == matchedName } ?: return null
             val url = asset.optString("browser_download_url")
             if (!url.startsWith("https://")) return null
             val digest = asset.optString("digest").removePrefix("sha256:").takeIf { it.length == 64 }
-            StoreRelease(versionCode, tag.removePrefix("v"), url, digest)
+            StoreRelease(
+                versionCode = versionCode,
+                versionName = tag.removePrefix("v"),
+                downloadUrl = url,
+                sha256 = digest,
+                assetName = matchedName,
+                resolvedFromApi = true
+            )
         } catch (_: Exception) {
             null
         }

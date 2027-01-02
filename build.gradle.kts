@@ -4,8 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
 }
 
-val buildVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 109
-val buildVersionName = providers.gradleProperty("appVersionName").orNull ?: "0.3.109"
+val buildVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 436
+val buildVersionName = providers.gradleProperty("appVersionName").orNull ?: "0.3.436"
 val signingStorePath = System.getenv("ANDROID_KEYSTORE_PATH")
 
 android {
@@ -21,6 +21,12 @@ android {
     }
 
     signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("releaseKey") {
             if (!signingStorePath.isNullOrBlank()) {
                 storeFile = file(signingStorePath)
@@ -35,6 +41,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
             isMinifyEnabled = false

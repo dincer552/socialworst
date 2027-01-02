@@ -110,7 +110,25 @@ fun validateApkIdentity(
         val input = context.contentResolver.openInputStream(source)
             ?: return "İndirilen APK okunamadı."
         input.use { stream -> temporary.outputStream().use { stream.copyTo(it) } }
+        validateApkIdentityFromFile(context, temporary, expectedPackage, expectedVersionCode)
+    } catch (error: Exception) {
+        "APK kimliği doğrulanamadı: ${error.message ?: error.javaClass.simpleName}"
+    } finally {
+        temporary.delete()
+    }
+}
 
+/** Validates an already materialized local APK file without creating an extra copy. */
+fun validateApkIdentityFromFile(
+    context: Context,
+    apkFile: File,
+    expectedPackage: String,
+    expectedVersionCode: Long
+): String? {
+    if (!apkFile.isFile || apkFile.length() <= 0L) {
+        return "İndirilen APK dosyası bulunamadı veya boş."
+    }
+    return try {
         val archiveFlags = if (Build.VERSION.SDK_INT >= 28) {
             PackageManager.GET_SIGNING_CERTIFICATES
         } else {
@@ -120,11 +138,11 @@ fun validateApkIdentity(
         @Suppress("DEPRECATION")
         val info = if (Build.VERSION.SDK_INT >= 33) {
             context.packageManager.getPackageArchiveInfo(
-                temporary.absolutePath,
+                apkFile.absolutePath,
                 PackageManager.PackageInfoFlags.of(archiveFlags.toLong())
             )
         } else {
-            context.packageManager.getPackageArchiveInfo(temporary.absolutePath, archiveFlags)
+            context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, archiveFlags)
         } ?: return "İndirilen dosya geçerli bir Android APK paketi değil."
 
         if (info.packageName != expectedPackage) {
@@ -136,16 +154,36 @@ fun validateApkIdentity(
             return "APK sürümü uyuşmuyor. Beklenen: $expectedVersionCode, bulunan: $actualVersion. Kurulum iptal edildi."
         }
 
-        val installedVersion = getInstalledVersionCodeOrNull(context, expectedPackage)
+        val apkSigs = archiveSigningDigests(info)
+        if (apkSigs.isEmpty()) {
+            StoreUpdateTrace.record(
+                context, "apk_validation", "unsigned_apk_rejected",
+                "APK has no readable signing certificate",
+                extra = mapOf("packageName" to expectedPackage, "versionCode" to actualVersion)
+            )
+            return "İmza doğrulaması başarısız: APK imzasız veya imza bloğu okunamadı."
+        }
+
+        val installedVersion = readInstalledVersionCode(context, expectedPackage)
         if (installedVersion != null && actualVersion < installedVersion) {
             return "Daha eski sürüm yüklenemez. Kurulu: $installedVersion, APK: $actualVersion."
         }
 
         if (installedVersion != null) {
             val installedSigs = installedSigningDigests(context, expectedPackage)
-            val apkSigs = archiveSigningDigests(info)
-            if (installedSigs.isNotEmpty() && apkSigs.isNotEmpty()) {
+            if (installedSigs.isNotEmpty()) {
                 val match = apkSigs.any { it in installedSigs }
+                StoreUpdateTrace.record(
+                    context, "apk_validation", if (match) "signature_matched" else "signature_mismatch",
+                    if (match) "APK signing certificate matches installed package" else "APK signing certificate mismatch",
+                    extra = mapOf(
+                        "packageName" to expectedPackage,
+                        "installedCertCount" to installedSigs.size,
+                        "apkCertCount" to apkSigs.size,
+                        "apkCertPrefix" to apkSigs.firstOrNull()?.take(16),
+                        "installedCertPrefix" to installedSigs.firstOrNull()?.take(16)
+                    )
+                )
                 if (!match) {
                     return "İmza uyuşmazlığı. Yüklü uygulamanın imzası ile APK imzası farklı. Kurulum iptal edildi."
                 }
@@ -155,21 +193,7 @@ fun validateApkIdentity(
         null
     } catch (error: Exception) {
         "APK kimliği doğrulanamadı: ${error.message ?: error.javaClass.simpleName}"
-    } finally {
-        temporary.delete()
     }
-}
-
-@Suppress("DEPRECATION")
-private fun getInstalledVersionCodeOrNull(context: Context, packageName: String): Long? = try {
-    val info = if (Build.VERSION.SDK_INT >= 33) {
-        context.packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
-    } else {
-        context.packageManager.getPackageInfo(packageName, 0)
-    }
-    if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-} catch (_: PackageManager.NameNotFoundException) {
-    null
 }
 
 @Suppress("DEPRECATION")

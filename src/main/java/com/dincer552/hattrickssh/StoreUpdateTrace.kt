@@ -20,17 +20,17 @@ import java.util.UUID
 /**
  * Durable diagnostics for the complete My App Store lifecycle.
  *
- * The global timeline is intentionally independent from update sessions:
- * queue clicks, Activity lifecycle, worker callbacks and exceptions are kept
- * even when no update session is currently active.
+ * The global timeline is independent from update sessions so queue clicks,
+ * Activity lifecycle, PackageInstaller callbacks, DownloadManager HTTP status
+ * codes, worker callbacks and exceptions are always recorded.
  */
 object StoreUpdateTrace {
     private const val TAG = "MyAppStoreDiagnostics"
     private const val PREFS = "store_update_trace"
     private const val KEY_SESSIONS = "sessions"
     private const val KEY_TIMELINE = "timeline"
-    private const val MAX_SESSIONS = 12
-    private const val MAX_SESSION_EVENTS = 140
+    private const val MAX_SESSIONS = 16
+    private const val MAX_SESSION_EVENTS = 160
     private const val MAX_TIMELINE_EVENTS = 900
     private const val MAX_STACK_CHARS = 9000
     private val lock = Any()
@@ -67,10 +67,16 @@ object StoreUpdateTrace {
                 .put("events", JSONArray())
             persistSession(context, session, prepend = true)
         }
-        event(context, "session_start", "ok", "Pipeline started ($reason)", extra = mapOf(
-            "appId" to appId, "packageName" to packageName,
-            "versionName" to versionName, "versionCode" to versionCode
-        ))
+        event(
+            context, "session_start", "ok", "Pipeline started ($reason)",
+            extra = mapOf(
+                "appId" to appId,
+                "packageName" to packageName,
+                "versionName" to versionName,
+                "versionCode" to versionCode,
+                "startedAtMs" to now
+            )
+        )
         return id
     }
 
@@ -81,10 +87,11 @@ object StoreUpdateTrace {
         status: String,
         message: String = "",
         code: Int? = null,
-        extra: Map<String, Any?> = emptyMap()
+        extra: Map<String, Any?> = emptyMap(),
+        explicitSessionId: String? = null
     ) {
         val now = System.currentTimeMillis()
-        val sid = activeSessionId
+        val sid = explicitSessionId ?: activeSessionId
         val entry = JSONObject()
             .put("id", UUID.randomUUID().toString().take(8))
             .put("t", iso(now))
@@ -101,6 +108,11 @@ object StoreUpdateTrace {
                 else -> entry.put(key, value.toString().take(2000))
             }
         }
+        // Attach lightweight queue snapshot when callers don't supply one.
+        if (!extra.containsKey("queueState")) {
+            val queueSnapshot = readQueueSummary(context)
+            if (queueSnapshot != null) entry.put("queueState", queueSnapshot)
+        }
         Log.i(TAG, "[$sid] $stage/$status code=$code $message")
         synchronized(lock) {
             appendTimeline(context, entry)
@@ -115,14 +127,58 @@ object StoreUpdateTrace {
         status: String,
         message: String = "",
         code: Int? = null,
-        extra: Map<String, Any?> = emptyMap()
-    ) = record(context, stage, status, message, code, extra)
+        extra: Map<String, Any?> = emptyMap(),
+        explicitSessionId: String? = null
+    ) = record(context, stage, status, message, code, extra, explicitSessionId)
+
+    /** Structured lifecycle event helper carrying all diagnostic fields requested. */
+    fun pipelineEvent(
+        context: Context,
+        stage: String,
+        status: String,
+        message: String,
+        appId: String? = null,
+        packageName: String? = null,
+        versionCode: Long? = null,
+        downloadId: Long? = null,
+        installerSessionId: Int? = null,
+        startedAtMs: Long? = null,
+        endedAtMs: Long? = null,
+        httpCode: Int? = null,
+        installStatusCode: Int? = null,
+        errorDetail: String? = null,
+        queueState: String? = null,
+        extra: Map<String, Any?> = emptyMap(),
+        explicitSessionId: String? = null
+    ) {
+        val merged = LinkedHashMap<String, Any?>()
+        if (appId != null) merged["appId"] = appId
+        if (packageName != null) merged["packageName"] = packageName
+        if (versionCode != null) merged["versionCode"] = versionCode
+        if (downloadId != null && downloadId > 0L) merged["downloadId"] = downloadId
+        if (installerSessionId != null && installerSessionId > 0) merged["installerSessionId"] = installerSessionId
+        if (startedAtMs != null && startedAtMs > 0L) merged["startedAtMs"] = startedAtMs
+        if (endedAtMs != null && endedAtMs > 0L) {
+            merged["endedAtMs"] = endedAtMs
+            if (startedAtMs != null && startedAtMs > 0L) {
+                merged["durationMs"] = (endedAtMs - startedAtMs).coerceAtLeast(0L)
+            }
+        }
+        if (httpCode != null) merged["httpCode"] = httpCode
+        if (installStatusCode != null) merged["installStatusCode"] = installStatusCode
+        if (!errorDetail.isNullOrBlank()) merged["errorDetail"] = errorDetail
+        if (!queueState.isNullOrBlank()) merged["queueState"] = queueState
+        merged.putAll(extra)
+        val primaryCode = installStatusCode ?: httpCode
+        record(context, stage, status, message, code = primaryCode, extra = merged, explicitSessionId = explicitSessionId)
+    }
 
     fun exception(
         context: Context,
         stage: String,
         error: Throwable,
-        extra: Map<String, Any?> = emptyMap()
+        extra: Map<String, Any?> = emptyMap(),
+        explicitSessionId: String? = null
     ) {
         val writer = StringWriter()
         error.printStackTrace(PrintWriter(writer))
@@ -138,19 +194,34 @@ object StoreUpdateTrace {
             cause = cause.cause
             depth++
         }
-        record(context, stage, "exception", error.message ?: error.javaClass.simpleName, extra = details)
+        record(
+            context, stage, "exception",
+            error.message ?: error.javaClass.simpleName,
+            extra = details,
+            explicitSessionId = explicitSessionId
+        )
     }
 
-    fun endSession(context: Context, status: String, message: String = "") {
-        event(context, "session_end", status, message)
+    fun endSession(context: Context, status: String, message: String = "", explicitSessionId: String? = null) {
+        val endedAt = System.currentTimeMillis()
+        val targetId = explicitSessionId ?: activeSessionId
+        event(
+            context, "session_end", status, message,
+            extra = mapOf(
+                "startedAtMs" to sessionStartedAt.takeIf { it > 0L },
+                "endedAtMs" to endedAt,
+                "durationMs" to if (sessionStartedAt > 0L) (endedAt - sessionStartedAt).coerceAtLeast(0L) else null
+            ),
+            explicitSessionId = targetId
+        )
         synchronized(lock) {
-            val sid = activeSessionId
-            if (sid != null) {
+            if (targetId != null) {
                 val sessions = loadSessions(context)
                 for (i in 0 until sessions.length()) {
                     val session = sessions.optJSONObject(i) ?: continue
-                    if (session.optString("id") == sid) {
-                        session.put("endedAt", iso(System.currentTimeMillis()))
+                    if (session.optString("id") == targetId) {
+                        session.put("endedAt", iso(endedAt))
+                        session.put("endedAtMs", endedAt)
                         session.put("finalStatus", status)
                         session.put("finalMessage", message)
                         rewriteSession(context, session)
@@ -158,34 +229,41 @@ object StoreUpdateTrace {
                     }
                 }
             }
-            activeSessionId = null
-            sessionStartedAt = 0L
+            if (explicitSessionId == null || explicitSessionId == activeSessionId) {
+                activeSessionId = null
+                sessionStartedAt = 0L
+            }
         }
     }
 
     fun exportJson(context: Context): String {
         val queuePrefs = context.getSharedPreferences("store_manual_update_queue", Context.MODE_PRIVATE)
         val updatePrefs = context.getSharedPreferences(StoreUpdateNotifications.PREFS, Context.MODE_PRIVATE)
-        val queue = jsonArrayFromString(queuePrefs.getString("queue_ids", "[]"))
+        val coordinatorRaw = queuePrefs.getString("coordinator_snapshot_json", null)
+        val coordinator = StoreQueueCoordinator.fromJson(coordinatorRaw)
         val ready = StoreUpdateNotifications.readyAppIds(context)
         val pendingObject = try {
             JSONObject(updatePrefs.getString(StoreUpdateNotifications.PENDING, "{}") ?: "{}")
-        } catch (_: Exception) { JSONObject() }
+        } catch (_: Exception) {
+            JSONObject()
+        }
         val pending = JSONArray()
         val pendingKeys = pendingObject.keys()
         while (pendingKeys.hasNext()) {
             val key = pendingKeys.next()
             val item = pendingObject.optJSONObject(key) ?: continue
-            pending.put(JSONObject()
-                .put("key", key)
-                .put("downloadId", item.optLong("downloadId"))
-                .put("appId", item.optString("appId"))
-                .put("packageName", item.optString("packageName"))
-                .put("versionCode", item.optLong("versionCode")))
+            pending.put(
+                JSONObject()
+                    .put("key", key)
+                    .put("downloadId", item.optLong("downloadId"))
+                    .put("appId", item.optString("appId"))
+                    .put("packageName", item.optString("packageName"))
+                    .put("versionCode", item.optLong("versionCode"))
+            )
         }
-        val downloadId = queuePrefs.getLong("active_download_id", -1L)
+        val snap = coordinator.snapshot()
         val root = JSONObject()
-            .put("schemaVersion", 2)
+            .put("schemaVersion", 3)
             .put("exportedAt", iso(System.currentTimeMillis()))
             .put("storeVersion", BuildConfig.VERSION_NAME)
             .put("storeVersionCode", BuildConfig.VERSION_CODE)
@@ -194,17 +272,26 @@ object StoreUpdateTrace {
             .put("manufacturer", Build.MANUFACTURER)
             .put("device", Build.MODEL)
             .put("appPackage", context.packageName)
-            .put("canRequestPackageInstalls", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.packageManager.canRequestPackageInstalls() else true)
+            .put(
+                "canRequestPackageInstalls",
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.packageManager.canRequestPackageInstalls() else true
+            )
             .put("activeSessionId", activeSessionId ?: JSONObject.NULL)
-            .put("queueState", JSONObject()
-                .put("queuedAppIds", queue)
-                .put("activeDownloadId", if (downloadId > 0) downloadId else JSONObject.NULL)
-                .put("activeDownloadAppId", queuePrefs.getString("active_app_id", JSONObject.NULL.toString()))
-                .put("installingAppId", queuePrefs.getString("installing_app_id", JSONObject.NULL.toString()))
-                .put("installStartedAtMs", queuePrefs.getLong("install_started_at", 0L))
-                .put("installQueueActive", queuePrefs.getBoolean("install_queue_active", false))
-                .put("readyAppIds", JSONArray(ready))
-                .put("pendingBackgroundDownloads", pending))
+            .put(
+                "queueState",
+                JSONObject()
+                    .put("queuedAppIds", JSONArray(snap.downloadQueue))
+                    .put("activeDownloadId", snap.activeDownload?.downloadId ?: JSONObject.NULL)
+                    .put("activeDownloadAppId", snap.activeDownload?.appId ?: JSONObject.NULL)
+                    .put("validatingAppId", snap.validatingAppId ?: JSONObject.NULL)
+                    .put("installingAppId", snap.activeInstall?.appId ?: JSONObject.NULL)
+                    .put("installingSessionId", snap.activeInstall?.sessionId ?: JSONObject.NULL)
+                    .put("installStartedAtMs", snap.activeInstall?.startedAtMs ?: 0L)
+                    .put("installQueueActive", snap.installQueueActive)
+                    .put("readyAppIds", JSONArray(ready))
+                    .put("perAppErrors", JSONObject(snap.perAppErrors))
+                    .put("pendingBackgroundDownloads", pending)
+            )
             .put("timeline", loadTimeline(context))
             .put("sessions", loadSessions(context))
         return root.toString(2)
@@ -243,20 +330,30 @@ object StoreUpdateTrace {
         }
     }
 
+    private fun readQueueSummary(context: Context): String? = try {
+        val queuePrefs = context.getSharedPreferences("store_manual_update_queue", Context.MODE_PRIVATE)
+        val raw = queuePrefs.getString("coordinator_snapshot_json", null) ?: return null
+        val snap = StoreQueueCoordinator.fromJson(raw).snapshot()
+        "dlQ=${snap.downloadQueue.size},readyQ=${snap.readyQueue.size},dl=${snap.activeDownload?.appId ?: "-"},val=${snap.validatingAppId ?: "-"},ins=${snap.activeInstall?.appId ?: "-"},active=${snap.installQueueActive}"
+    } catch (_: Exception) {
+        null
+    }
+
     private fun appendTimeline(context: Context, entry: JSONObject) {
         val timeline = loadTimeline(context)
         timeline.put(entry)
-        while (timeline.length() > MAX_TIMELINE_EVENTS) {
+        val next = if (timeline.length() > MAX_TIMELINE_EVENTS) {
             val trimmed = JSONArray()
-            for (i in timeline.length() - MAX_TIMELINE_EVENTS until timeline.length()) {
+            val start = timeline.length() - MAX_TIMELINE_EVENTS
+            for (i in start until timeline.length()) {
                 trimmed.put(timeline.get(i))
             }
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY_TIMELINE, trimmed.toString()).apply()
-            return
+            trimmed
+        } else {
+            timeline
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_TIMELINE, timeline.toString()).apply()
+            .edit().putString(KEY_TIMELINE, next.toString()).apply()
     }
 
     private fun appendToSession(context: Context, sessionId: String, entry: JSONObject) {
@@ -266,13 +363,17 @@ object StoreUpdateTrace {
             .firstOrNull { it.optString("id") == sessionId } ?: return
         val events = session.optJSONArray("events") ?: JSONArray()
         events.put(JSONObject(entry.toString()))
-        while (events.length() > MAX_SESSION_EVENTS) {
+        val nextEvents = if (events.length() > MAX_SESSION_EVENTS) {
             val trimmed = JSONArray()
-            for (i in 1 until events.length()) trimmed.put(events.get(i))
-            session.put("events", trimmed)
-            break
+            val start = events.length() - MAX_SESSION_EVENTS
+            for (i in start until events.length()) {
+                trimmed.put(events.get(i))
+            }
+            trimmed
+        } else {
+            events
         }
-        if (events.length() <= MAX_SESSION_EVENTS) session.put("events", events)
+        session.put("events", nextEvents)
         session.put("lastStage", entry.optString("stage"))
         session.put("lastStatus", entry.optString("status"))
         session.put("updatedAt", entry.optString("t"))
@@ -290,9 +391,6 @@ object StoreUpdateTrace {
             .getString(KEY_SESSIONS, "[]") ?: "[]"
         return try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
     }
-
-    private fun jsonArrayFromString(raw: String?): JSONArray =
-        try { JSONArray(raw ?: "[]") } catch (_: Exception) { JSONArray() }
 
     private fun persistSession(context: Context, session: JSONObject, prepend: Boolean) {
         val sessions = loadSessions(context)

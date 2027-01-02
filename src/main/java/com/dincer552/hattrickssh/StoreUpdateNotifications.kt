@@ -202,9 +202,35 @@ class StoreDownloadCompletedReceiver : BroadcastReceiver() {
         }
         val metadata = item
         if (metadata == null) {
-            StoreUpdateTrace.record(context, "background_receiver", "not_tracked",
-                "Completed download is not present in background pending metadata",
-                extra = mapOf("downloadId" to id))
+            val manualPrefs = context.getSharedPreferences(
+                StoreBootReceiver.MANUAL_QUEUE_PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+            val coordinator = StoreQueueCoordinator.fromJson(
+                manualPrefs.getString(StoreBootReceiver.MANUAL_COORDINATOR_SNAPSHOT_KEY, null)
+            )
+            val legacyActiveId = manualPrefs.getLong("active_download_id", -1L)
+            val isManual = coordinator.isKnownManualDownload(id) ||
+                coordinator.activeDownload?.downloadId == id ||
+                legacyActiveId == id
+            if (isManual) {
+                StoreUpdateTrace.pipelineEvent(
+                    context,
+                    stage = "background_receiver",
+                    status = "handled_by_foreground",
+                    message = "Download belongs to foreground manual FIFO queue; no duplicate background action needed",
+                    appId = coordinator.activeDownload?.takeIf { it.downloadId == id }?.appId,
+                    downloadId = id
+                )
+            } else {
+                StoreUpdateTrace.pipelineEvent(
+                    context,
+                    stage = "background_receiver",
+                    status = "external_download_ignored",
+                    message = "Completed download does not belong to My App Store queue",
+                    downloadId = id
+                )
+            }
             return
         }
 

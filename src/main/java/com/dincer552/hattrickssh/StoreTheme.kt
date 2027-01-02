@@ -15,32 +15,42 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object StoreColors {
-    val Background = Color(0xFF070C12)
-    val BackgroundGlow = Color(0xFF0F2B23)
-    val Surface = Color(0xFF0F1722)
-    val SurfaceElevated = Color(0xFF152030)
-    val SurfaceMuted = Color(0xFF1B2738)
-    val Border = Color(0xFF203146)
-    val BorderStrong = Color(0xFF2C425B)
+    val Background = Color(0xFF060A0F)
+    val BackgroundGlow = Color(0xFF0D232E)
+    val Surface = Color(0xFF0E1520)
+    val SurfaceElevated = Color(0xFF141E2C)
+    val SurfaceMuted = Color(0xFF1A2535)
+    val Border = Color(0xFF1E2D40)
+    val BorderStrong = Color(0xFF2B3F57)
 
-    val Emerald = Color(0xFF34DF8F)
-    val EmeraldPressed = Color(0xFF20BE75)
-    val EmeraldSoft = Color(0xFF113125)
-    val OnEmerald = Color(0xFF04150D)
+    // Güncel / Kuruldu / Hazır: Yeşil
+    val Emerald = Color(0xFF2EE88A)
+    val EmeraldPressed = Color(0xFF1CC772)
+    val EmeraldSoft = Color(0xFF0F2B1F)
+    val OnEmerald = Color(0xFF04140B)
 
+    // Kuruluyor / Kurulum onayı bekleniyor: Turuncu
+    val Orange = Color(0xFFFF9F43)
+    val OrangeSoft = Color(0xFF2F1D0E)
+    val OnOrange = Color(0xFF231203)
+
+    // Kuyruk / Uyarı / İptal: Amber
     val Amber = Color(0xFFFFCA5C)
-    val AmberSoft = Color(0xFF332610)
+    val AmberSoft = Color(0xFF2E230F)
     val OnAmber = Color(0xFF221602)
 
-    val Sky = Color(0xFF62B6FF)
-    val SkySoft = Color(0xFF12283C)
+    // İndiriliyor / Güncelleme mevcut: Mavi
+    val Sky = Color(0xFF4DA6FF)
+    val SkySoft = Color(0xFF10243A)
+    val OnSky = Color(0xFF031426)
 
-    val Error = Color(0xFFFF727D)
-    val ErrorSoft = Color(0xFF34161B)
+    // Hata: Kırmızı
+    val Error = Color(0xFFFF5C6C)
+    val ErrorSoft = Color(0xFF311419)
 
-    val TextPrimary = Color(0xFFF2F7FC)
-    val TextSecondary = Color(0xFF9AAEC3)
-    val TextTertiary = Color(0xFF677B92)
+    val TextPrimary = Color(0xFFF3F7FC)
+    val TextSecondary = Color(0xFF9EB0C5)
+    val TextTertiary = Color(0xFF6B7F96)
 }
 
 val PlusJakartaSansFontFamily = FontFamily(
@@ -61,13 +71,13 @@ private val StoreDarkColorScheme = darkColorScheme(
     primaryContainer = StoreColors.EmeraldSoft,
     onPrimaryContainer = StoreColors.Emerald,
     secondary = StoreColors.Sky,
-    onSecondary = Color(0xFF04182B),
+    onSecondary = StoreColors.OnSky,
     secondaryContainer = StoreColors.SkySoft,
     onSecondaryContainer = StoreColors.Sky,
-    tertiary = StoreColors.Amber,
-    onTertiary = StoreColors.OnAmber,
-    tertiaryContainer = StoreColors.AmberSoft,
-    onTertiaryContainer = StoreColors.Amber,
+    tertiary = StoreColors.Orange,
+    onTertiary = StoreColors.OnOrange,
+    tertiaryContainer = StoreColors.OrangeSoft,
+    onTertiaryContainer = StoreColors.Orange,
     background = StoreColors.Background,
     onBackground = StoreColors.TextPrimary,
     surface = StoreColors.Surface,
