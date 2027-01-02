@@ -52,7 +52,11 @@
     "repository": "dincer552/zeroclaw-mobil",
     "assetName": "zeroclaw-mobile.apk",
     "versionCode": 3,
-    "versionName": "0.1.3"
+    "versionName": "0.1.3",
+    "assetNameAliases": [
+      "zeroclaw-mobile.apk",
+      "zeroclaw-mobile-0.1.3-debug.apk"
+    ]
   },
   {
     "id": "teamtophone",
