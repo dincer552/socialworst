@@ -50,9 +50,9 @@
     "icon": "zeroclaw-mark",
     "packageName": "com.dincer552.zeroclawmobile",
     "repository": "dincer552/zeroclaw-mobil",
-    "assetName": "zeroclaw-mobile-0.1.3-debug.apk",
-    "versionCode": 3,
-    "versionName": "0.1.3",
+    "assetName": "zeroclaw-mobile.apk",
+    "versionCode": 47,
+    "versionName": "0.1.47",
     "assetNameAliases": [
       "zeroclaw-mobile.apk",
       "zeroclaw-mobile-0.1.3-debug.apk"
